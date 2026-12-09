@@ -107,17 +107,19 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
                 {authState.signingIn ? 'Signing in...' : 'Sync Cloud'}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playClick();
-                onOpenCollector();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Users className="h-4 w-4 text-emerald-700" />
-              Collect Scores
-            </button>
+            {authState.isTeacher && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onOpenCollector();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Users className="h-4 w-4 text-emerald-700" />
+                Collect Scores
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

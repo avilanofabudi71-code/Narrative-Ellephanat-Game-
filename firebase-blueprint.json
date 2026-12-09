@@ -243,7 +243,7 @@
   "firestore": {
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Teacher administrator allowlist."
+      "description": "Locked allowlist; sole teacher admin access is enforced strictly for verified email lamidi71@guru.smp.belajar.id."
     },
     "/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/StudentSubmission" },

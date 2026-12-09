@@ -27,11 +27,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    // Strictly restricted to the sole verified teacher admin account
     function isTeacherAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'lamidi71@guru.smp.belajar.id' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'lamidi71@guru.smp.belajar.id';
     }
 
     function isValidSubmission(data) {
@@ -117,21 +117,12 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
-    // Admins collection (managed only by primary teacher admin)
+    // Locked admins collection: no secondary admins allowed
     match /admins/{userId} {
-      allow get: if isVerifiedUser() && isValidId(userId) && (userId == request.auth.uid || isTeacherAdmin());
-      allow list: if isTeacherAdmin();
-      allow create: if isTeacherAdmin() && isValidId(userId) &&
-        incoming().keys().hasAll(['uid', 'role', 'createdAt']) &&
-        incoming().keys().hasOnly(['uid', 'role', 'createdAt']) &&
-        incoming().uid == userId &&
-        incoming().role == 'teacher' &&
-        incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if isTeacherAdmin() && isValidId(userId);
+      allow read, write: if false;
     }
 
-    // Student Submissions
+    // Student Submissions (students can only access their own; sole admin can collect all)
     match /submissions/{submissionId} {
       allow get: if isVerifiedUser() && isValidId(submissionId) &&
         (existing().ownerUid == request.auth.uid || isTeacherAdmin());

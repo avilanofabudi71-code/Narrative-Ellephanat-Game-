@@ -78,8 +78,12 @@ function isVerifiedUser(auth: AuthContext | null): boolean {
   return auth !== null && auth.email_verified === true;
 }
 
-function isTeacherAdmin(auth: AuthContext | null, admins: Set<string>): boolean {
-  return isVerifiedUser(auth) && (auth!.email === TEACHER_EMAIL || admins.has(auth!.uid));
+function isTeacherAdmin(auth: AuthContext | null): boolean {
+  return (
+    isVerifiedUser(auth) &&
+    typeof auth!.email === 'string' &&
+    auth!.email.toLowerCase() === TEACHER_EMAIL
+  );
 }
 
 function isValidSubmissionPayload(data: Record<string, unknown>): boolean {
@@ -107,14 +111,13 @@ function canCreateSubmission(
   auth: AuthContext | null,
   submissionId: string,
   incoming: Record<string, unknown>,
-  requestTime: number,
-  admins: Set<string>
+  requestTime: number
 ): 'ALLOW' | 'PERMISSION_DENIED' {
   if (!isVerifiedUser(auth)) return 'PERMISSION_DENIED';
   if (!isValidId(submissionId)) return 'PERMISSION_DENIED';
   if (!isValidSubmissionPayload(incoming)) return 'PERMISSION_DENIED';
   if (incoming.createdAt !== requestTime || incoming.updatedAt !== requestTime) return 'PERMISSION_DENIED';
-  if ((submissionId === auth!.uid && incoming.ownerUid === auth!.uid) || isTeacherAdmin(auth, admins)) {
+  if ((submissionId === auth!.uid && incoming.ownerUid === auth!.uid) || isTeacherAdmin(auth)) {
     return 'ALLOW';
   }
   return 'PERMISSION_DENIED';
@@ -125,8 +128,7 @@ function canUpdateSubmission(
   submissionId: string,
   existing: Record<string, unknown>,
   incoming: Record<string, unknown>,
-  requestTime: number,
-  admins: Set<string>
+  requestTime: number
 ): 'ALLOW' | 'PERMISSION_DENIED' {
   if (!isVerifiedUser(auth)) return 'PERMISSION_DENIED';
   if (!isValidId(submissionId)) return 'PERMISSION_DENIED';
@@ -134,7 +136,7 @@ function canUpdateSubmission(
   if (incoming.ownerUid !== existing.ownerUid) return 'PERMISSION_DENIED';
   if (incoming.createdAt !== existing.createdAt) return 'PERMISSION_DENIED';
   if (incoming.updatedAt !== requestTime) return 'PERMISSION_DENIED';
-  if (existing.ownerUid === auth!.uid || isTeacherAdmin(auth, admins)) return 'ALLOW';
+  if (existing.ownerUid === auth!.uid || isTeacherAdmin(auth)) return 'ALLOW';
   return 'PERMISSION_DENIED';
 }
 
@@ -143,36 +145,38 @@ function runSuite() {
   const blueprint = JSON.parse(fs.readFileSync(BLUEPRINT_PATH, 'utf8'));
   assert.ok(rulesText.includes("rules_version = '2';"), 'Rules must be v2');
   assert.ok(rulesText.includes('allow read, write: if false;'), 'Default deny required');
-  assert.ok(rulesText.includes('lamidi71@guru.smp.belajar.id'), 'Teacher email required');
+  assert.ok(rulesText.includes("lamidi71@guru.smp.belajar.id"), 'Teacher email required');
+  assert.ok(rulesText.includes('match /admins/{userId} {\n      allow read, write: if false;'), 'Admins collection must be locked');
   assert.ok(blueprint.firestore['/submissions/{submissionId}'], 'Blueprint must cover submissions');
   assert.ok(blueprint.firestore['/submissions/{submissionId}/activities/{activityId}'], 'Blueprint must cover activities');
 
-  const admins = new Set<string>();
   const now = 1_700_000_000_000;
   const studentA: AuthContext = { uid: 'studentA', email: 'a@smp.belajar.id', email_verified: true };
+  const otherTeacher: AuthContext = { uid: 'otherT', email: 'other@guru.smp.belajar.id', email_verified: true };
   const unverifiedTeacher: AuthContext = { uid: 'spoof', email: TEACHER_EMAIL, email_verified: false };
   const verifiedTeacher: AuthContext = { uid: 'teacher1', email: TEACHER_EMAIL, email_verified: true };
 
   // Dirty Dozen Assertions
-  assert.equal(canCreateSubmission(null, 'u1', makeValidSubmission('u1', now), now, admins), 'PERMISSION_DENIED', '1. Unauthenticated Write');
-  assert.equal(isTeacherAdmin(unverifiedTeacher, admins), false, '2. Unverified Email Admin Spoof');
-  assert.equal(isVerifiedUser(studentA) && ('studentB' === studentA.uid || isTeacherAdmin(studentA, admins)), false, '3. Cross-Student Read');
-  assert.equal(isTeacherAdmin(studentA, admins), false, '4. Blanket List Scraping');
-  assert.equal(canCreateSubmission(studentA, 'studentA', makeValidSubmission('studentB', now), now, admins), 'PERMISSION_DENIED', '5. Identity Spoofing on Create');
-  assert.equal(isTeacherAdmin(studentA, admins), false, '6. Self-Escalation to Admin');
-  assert.equal(canCreateSubmission(studentA, 'studentA', { ...makeValidSubmission('studentA', now), isAdmin: true }, now, admins), 'PERMISSION_DENIED', '7. Shadow Field Injection');
-  assert.equal(canCreateSubmission(studentA, 'studentA', { ...makeValidSubmission('studentA', now), totalScore: 9999 }, now, admins), 'PERMISSION_DENIED', '8. Score Overflow');
-  assert.equal(canCreateSubmission(studentA, 'studentA', makeValidSubmission('studentA', now - 10000), now, admins), 'PERMISSION_DENIED', '9. Client-Forged Timestamp');
-  assert.equal(canUpdateSubmission(studentA, 'studentA', makeValidSubmission('studentA', now - 5000), { ...makeValidSubmission('studentA', now), ownerUid: 'studentB' }, now, admins), 'PERMISSION_DENIED', '10. Immutable Field Mutation');
-  assert.equal(canCreateSubmission(studentA, 'a'.repeat(300), makeValidSubmission('studentA', now), now, admins), 'PERMISSION_DENIED', '11. ID Poisoning');
+  assert.equal(canCreateSubmission(null, 'u1', makeValidSubmission('u1', now), now), 'PERMISSION_DENIED', '1. Unauthenticated Write');
+  assert.equal(isTeacherAdmin(unverifiedTeacher), false, '2. Unverified Email Admin Spoof');
+  assert.equal(isVerifiedUser(studentA) && ('studentB' === studentA.uid || isTeacherAdmin(studentA)), false, '3. Cross-Student Read');
+  assert.equal(isTeacherAdmin(studentA), false, '4. Blanket List Scraping');
+  assert.equal(isTeacherAdmin(otherTeacher), false, '4b. Non-owner Teacher Account Rejected');
+  assert.equal(canCreateSubmission(studentA, 'studentA', makeValidSubmission('studentB', now), now), 'PERMISSION_DENIED', '5. Identity Spoofing on Create');
+  assert.equal(isTeacherAdmin(studentA), false, '6. Self-Escalation to Admin');
+  assert.equal(canCreateSubmission(studentA, 'studentA', { ...makeValidSubmission('studentA', now), isAdmin: true }, now), 'PERMISSION_DENIED', '7. Shadow Field Injection');
+  assert.equal(canCreateSubmission(studentA, 'studentA', { ...makeValidSubmission('studentA', now), totalScore: 9999 }, now), 'PERMISSION_DENIED', '8. Score Overflow');
+  assert.equal(canCreateSubmission(studentA, 'studentA', makeValidSubmission('studentA', now - 10000), now), 'PERMISSION_DENIED', '9. Client-Forged Timestamp');
+  assert.equal(canUpdateSubmission(studentA, 'studentA', makeValidSubmission('studentA', now - 5000), { ...makeValidSubmission('studentA', now), ownerUid: 'studentB' }, now), 'PERMISSION_DENIED', '10. Immutable Field Mutation');
+  assert.equal(canCreateSubmission(studentA, 'a'.repeat(300), makeValidSubmission('studentA', now), now), 'PERMISSION_DENIED', '11. ID Poisoning');
   assert.equal(rulesText.includes('exists(/databases/$(database)/documents/submissions/$(submissionId))'), true, '12. Orphaned Activity Guard');
 
   // Positive Path Assertions
-  assert.equal(canCreateSubmission(studentA, 'studentA', makeValidSubmission('studentA', now), now, admins), 'ALLOW', 'Student A creates own submission');
-  assert.equal(canCreateSubmission(verifiedTeacher, 'imported-student-1', makeValidSubmission('imported-student-1', now), now, admins), 'ALLOW', 'Teacher Admin imports student submission');
-  assert.equal(canUpdateSubmission(studentA, 'studentA', makeValidSubmission('studentA', now - 5000), { ...makeValidSubmission('studentA', now - 5000), updatedAt: now, totalScore: 180 }, now, admins), 'ALLOW', 'Student A updates score with immutable createdAt');
+  assert.equal(canCreateSubmission(studentA, 'studentA', makeValidSubmission('studentA', now), now), 'ALLOW', 'Student A creates own submission');
+  assert.equal(canCreateSubmission(verifiedTeacher, 'imported-student-1', makeValidSubmission('imported-student-1', now), now), 'ALLOW', 'Sole Teacher Admin imports student submission');
+  assert.equal(canUpdateSubmission(studentA, 'studentA', makeValidSubmission('studentA', now - 5000), { ...makeValidSubmission('studentA', now - 5000), updatedAt: now, totalScore: 180 }, now), 'ALLOW', 'Student A updates score with immutable createdAt');
 
-  console.log('All 12 Dirty Dozen security assertions + positive paths passed.');
+  console.log('All 12 Dirty Dozen security assertions + sole-admin checks passed.');
 }
 
 runSuite();

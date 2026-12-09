@@ -8,6 +8,7 @@ import {
   Download,
   FileSpreadsheet,
   FolderUp,
+  Lock,
   LogIn,
   LogOut,
   Printer,
@@ -48,9 +49,14 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   authState,
   onBack,
 }) => {
-  const [localRoster, setLocalRoster] = useState<StudentSubmission[]>(() =>
-    loadTeacherRoster().map((s) => ({ ...s, source: 'local' as const }))
+  const isAuthorizedAdmin = Boolean(
+    authState.authReady &&
+      authState.user?.emailVerified &&
+      authState.isTeacher &&
+      authState.user.email?.toLowerCase() === TEACHER_ADMIN_EMAIL.toLowerCase()
   );
+
+  const [localRoster, setLocalRoster] = useState<StudentSubmission[]>([]);
   const [cloudRoster, setCloudRoster] = useState<StudentSubmission[]>([]);
   const [cloudActivitiesCache, setCloudActivitiesCache] = useState<
     Record<string, AnswerRecord[]>
@@ -69,22 +75,27 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Live Firestore subscription when signed in as verified Teacher Admin
+  // Load local roster & subscribe to Firestore ONLY when verified as sole Teacher Admin
   useEffect(() => {
-    if (!authState.authReady || !authState.user?.emailVerified || !authState.isTeacher) {
+    if (!isAuthorizedAdmin) {
+      setLocalRoster([]);
       setCloudRoster([]);
+      setCloudActivitiesCache({});
+      setSelectedId(null);
       return;
     }
 
+    setLocalRoster(loadTeacherRoster().map((s) => ({ ...s, source: 'local' as const })));
     const unsubscribe = subscribeTeacherSubmissions((rows) => {
       setCloudRoster(rows);
     });
 
     return unsubscribe;
-  }, [authState.authReady, authState.user?.uid, authState.user?.emailVerified, authState.isTeacher]);
+  }, [isAuthorizedAdmin, authState.user?.uid]);
 
   // Combine Cloud roster + Local-only rows (deduping identical name+class if Cloud already covers it)
   const roster = useMemo(() => {
+    if (!isAuthorizedAdmin) return [];
     const cloudByKey = new Map<string, StudentSubmission>();
     cloudRoster.forEach((c) => {
       const key = `${c.name.trim().toLowerCase()}__${c.studentClass.trim().toLowerCase()}`;
@@ -98,17 +109,16 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
     localRoster.forEach((loc) => {
       const key = `${loc.name.trim().toLowerCase()}__${loc.studentClass.trim().toLowerCase()}`;
       const existingCloud = cloudByKey.get(key);
-      if (!existingCloud || loc.totalAnswered > existingCloud.totalAnswered) {
-        if (!existingCloud) {
-          merged.push({ ...loc, source: 'local' });
-        }
+      if (!existingCloud) {
+        merged.push({ ...loc, source: 'local' });
       }
     });
 
     return merged.sort((a, b) => a.name.localeCompare(b.name));
-  }, [cloudRoster, localRoster, cloudActivitiesCache]);
+  }, [isAuthorizedAdmin, cloudRoster, localRoster, cloudActivitiesCache]);
 
   const localOnlyCount = useMemo(() => {
+    if (!isAuthorizedAdmin) return 0;
     const cloudKeys = new Set(
       cloudRoster.map(
         (c) => `${c.name.trim().toLowerCase()}__${c.studentClass.trim().toLowerCase()}`
@@ -120,7 +130,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
           `${loc.name.trim().toLowerCase()}__${loc.studentClass.trim().toLowerCase()}`
         )
     ).length;
-  }, [cloudRoster, localRoster]);
+  }, [isAuthorizedAdmin, cloudRoster, localRoster]);
 
   const uniqueClasses = useMemo(() => {
     const set = new Set(roster.map((s) => s.studentClass).filter(Boolean));
@@ -146,8 +156,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
 
   // Lazy-load activities subcollection when teacher selects a cloud student
   useEffect(() => {
-    if (!selectedStudent || selectedStudent.source !== 'cloud') return;
-    if (!authState.isTeacher || !authState.user?.emailVerified) return;
+    if (!isAuthorizedAdmin || !selectedStudent || selectedStudent.source !== 'cloud') return;
     if (cloudActivitiesCache[selectedStudent.id]) return;
 
     let cancelled = false;
@@ -165,7 +174,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedStudent?.id, selectedStudent?.source, authState.isTeacher, authState.user?.emailVerified]);
+  }, [isAuthorizedAdmin, selectedStudent?.id, selectedStudent?.source]);
 
   const stats = useMemo(() => {
     if (filteredRoster.length === 0) {
@@ -180,6 +189,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   }, [filteredRoster]);
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAuthorizedAdmin) return;
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
@@ -212,22 +222,20 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
       setLocalRoster(updated);
       setSelectedId(imported[0].id || updated[0]?.id || null);
 
+      setSyncingToCloud(true);
       let cloudUploaded = 0;
-      if (authState.isTeacher && authState.user?.emailVerified) {
-        setSyncingToCloud(true);
-        try {
-          cloudUploaded = await importSubmissionsToCloud(imported);
-        } finally {
-          setSyncingToCloud(false);
-        }
+      try {
+        cloudUploaded = await importSubmissionsToCloud(imported);
+      } finally {
+        setSyncingToCloud(false);
       }
 
       soundEngine.playCorrect();
       setStatusMessage({
         type: 'ok',
-        text: `Imported ${imported.length} student result(s)${
-          cloudUploaded > 0 ? ' and synced to Firebase Cloud' : ''
-        }${failedCount > 0 ? ` (${failedCount} invalid file skipped)` : ''}.`,
+        text: `Imported ${imported.length} student result(s) and synced ${cloudUploaded} to Firebase Cloud${
+          failedCount > 0 ? ` (${failedCount} invalid file skipped)` : ''
+        }.`,
       });
     } else {
       soundEngine.playWrong();
@@ -241,6 +249,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   };
 
   const handlePasteImport = async () => {
+    if (!isAuthorizedAdmin) return;
     const raw = pasteText.trim();
     if (!raw) return;
     try {
@@ -257,22 +266,17 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
       setPasteText('');
       setShowPasteBox(false);
 
-      let cloudUploaded = 0;
-      if (authState.isTeacher && authState.user?.emailVerified) {
-        setSyncingToCloud(true);
-        try {
-          cloudUploaded = await importSubmissionsToCloud(valid);
-        } finally {
-          setSyncingToCloud(false);
-        }
+      setSyncingToCloud(true);
+      try {
+        await importSubmissionsToCloud(valid);
+      } finally {
+        setSyncingToCloud(false);
       }
 
       soundEngine.playCorrect();
       setStatusMessage({
         type: 'ok',
-        text: `Added ${valid.length} student submission(s) to the gradebook${
-          cloudUploaded > 0 ? ' (synced to Firebase Cloud)' : ''
-        }.`,
+        text: `Added ${valid.length} student submission(s) and synced to Firebase Cloud.`,
       });
     } catch {
       soundEngine.playWrong();
@@ -284,7 +288,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   };
 
   const handlePushLocalToCloud = async () => {
-    if (!authState.isTeacher || localRoster.length === 0) return;
+    if (!isAuthorizedAdmin || localRoster.length === 0) return;
     setSyncingToCloud(true);
     try {
       const count = await importSubmissionsToCloud(localRoster);
@@ -299,7 +303,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   };
 
   const handleDownloadCsv = () => {
-    if (filteredRoster.length === 0) return;
+    if (!isAuthorizedAdmin || filteredRoster.length === 0) return;
     soundEngine.playClick();
     const csv = exportRosterToCsv(filteredRoster);
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -313,7 +317,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   };
 
   const handleExportAllJson = () => {
-    if (roster.length === 0) return;
+    if (!isAuthorizedAdmin || roster.length === 0) return;
     soundEngine.playClick();
     const blob = new Blob([JSON.stringify(roster, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -325,8 +329,9 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   };
 
   const handleDeleteStudent = async (st: StudentSubmission) => {
+    if (!isAuthorizedAdmin) return;
     soundEngine.playClick();
-    if (st.source === 'cloud' && authState.isTeacher) {
+    if (st.source === 'cloud') {
       await deleteCloudSubmission(st.id);
     } else {
       const next = removeStudentFromRoster(st.id).map((s) => ({
@@ -341,6 +346,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
   };
 
   const handleClearLocal = () => {
+    if (!isAuthorizedAdmin) return;
     soundEngine.playClick();
     clearTeacherRoster();
     setLocalRoster([]);
@@ -354,6 +360,101 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
     if (activityFilter === 'incorrect') return list.filter((a) => !a.isCorrect);
     return list;
   }, [selectedStudent, activityFilter]);
+
+  // STRICT ADMIN GATE: Render only the Teacher Sign-In Gate if not verified as lamidi71@guru.smp.belajar.id
+  if (!isAuthorizedAdmin) {
+    return (
+      <div className="min-h-screen w-full bg-[#F6F8F5] text-[#17231C] flex flex-col">
+        <header className="border-b border-slate-200 bg-white px-4 sm:px-6 py-4">
+          <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onBack();
+              }}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:text-emerald-800 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back to Game
+            </button>
+            <span className="font-display text-sm font-bold text-slate-800">
+              Teacher Admin Collector
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-slate-200 bg-white p-7 shadow-sm space-y-5 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+              <Lock className="h-7 w-7" />
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="font-display text-2xl font-bold text-slate-900">
+                Teacher Admin Access Only
+              </h1>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                {authState.user
+                  ? `You are signed in as ${authState.user.email}. Only the sole Teacher Admin (${TEACHER_ADMIN_EMAIL}) is authorized to collect and view all students' scores and activity logs.`
+                  : `Sign in with the authorized Teacher Google account (${TEACHER_ADMIN_EMAIL}) to collect, inspect, and export all students' results and activities.`}
+              </p>
+            </div>
+
+            {authState.authError && (
+              <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                {authState.authError}
+              </p>
+            )}
+
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                disabled={authState.signingIn || !authState.authReady}
+                onClick={() => {
+                  soundEngine.playClick();
+                  void authState.signIn();
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              >
+                <LogIn className="h-4 w-4" />
+                {authState.signingIn
+                  ? 'Opening Google Sign-In...'
+                  : authState.user
+                  ? 'Switch to Teacher Google Account'
+                  : 'Sign in as Teacher (Google)'}
+              </button>
+
+              {authState.user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    void authState.signOut();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Sign Out ({authState.user.email})
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onBack();
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-5 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Return to Student Game
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen w-full bg-[#F6F8F5] text-[#17231C]">
@@ -440,56 +541,24 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
       </header>
 
       <main className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6">
-        {/* Firebase Cloud Teacher Connection Banner */}
-        <section className="no-print rounded-2xl border border-slate-200 bg-white p-4 sm:px-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        {/* Verified Admin Banner */}
+        <section className="no-print rounded-2xl border border-emerald-200 bg-white p-4 sm:px-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3">
-            <div
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                authState.isTeacher
-                  ? 'bg-emerald-50 text-emerald-700'
-                  : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {authState.isTeacher ? (
-                <ShieldCheck className="h-5 w-5" />
-              ) : (
-                <Cloud className="h-5 w-5" />
-              )}
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
-              {authState.isTeacher ? (
-                <>
-                  <p className="text-sm font-bold text-slate-900">
-                    Firebase Cloud Gradebook Connected
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    Signed in as <span className="font-semibold">{authState.user?.email}</span> · Live-syncing student submissions across devices.
-                  </p>
-                </>
-              ) : authState.user ? (
-                <>
-                  <p className="text-sm font-bold text-slate-900">
-                    Signed in as {authState.user.email}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    Cloud class roster requires the teacher Google account ({TEACHER_ADMIN_EMAIL}). Local device imports remain available below.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm font-bold text-slate-900">
-                    Connect Firebase Cloud Gradebook
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    Sign in with your teacher Google account ({TEACHER_ADMIN_EMAIL}) to collect student scores and activity logs online in real time.
-                  </p>
-                </>
-              )}
+              <p className="text-sm font-bold text-slate-900">
+                Exclusive Teacher Admin Session Active
+              </p>
+              <p className="text-xs text-slate-600">
+                Verified Admin: <span className="font-semibold">{authState.user?.email}</span> · Only your account can list and manage all student records.
+              </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {authState.isTeacher && localOnlyCount > 0 && (
+            {localOnlyCount > 0 && (
               <button
                 type="button"
                 disabled={syncingToCloud}
@@ -503,32 +572,17 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
               </button>
             )}
 
-            {authState.user ? (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  void authState.signOut();
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <LogOut className="h-4 w-4" />
-                Sign Out
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={authState.signingIn || !authState.authReady}
-                onClick={() => {
-                  soundEngine.playClick();
-                  void authState.signIn();
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
-              >
-                <LogIn className="h-4 w-4" />
-                {authState.signingIn ? 'Opening Google Sign-In...' : 'Sign in as Teacher (Google)'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                void authState.signOut();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+              Sign Out
+            </button>
           </div>
         </section>
 
@@ -683,9 +737,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
               No Student Activities Recorded Yet
             </h2>
             <p className="mx-auto max-w-xl text-sm text-slate-600">
-              {authState.isTeacher
-                ? 'Waiting for students to sign in with Google and complete challenges, or import offline .json result files above.'
-                : 'Sign in with your teacher Google account above to load live Firebase submissions, or import offline student .json files.'}
+              Waiting for students to sign in with Google and complete challenges, or import offline .json result files above.
             </p>
           </section>
         ) : (

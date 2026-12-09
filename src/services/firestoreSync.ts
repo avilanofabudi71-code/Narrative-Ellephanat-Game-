@@ -249,28 +249,15 @@ export function useFirebaseAuth(): FirebaseAuthState {
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
-      if (!nextUser || !nextUser.emailVerified) {
-        setIsTeacher(false);
-        setAuthReady(true);
-        return;
-      }
-
-      if (nextUser.email === TEACHER_ADMIN_EMAIL) {
-        setIsTeacher(true);
-        setAuthReady(true);
-        return;
-      }
-
-      try {
-        const adminDoc = await getDoc(doc(db, 'admins', nextUser.uid));
-        setIsTeacher(adminDoc.exists());
-      } catch {
-        setIsTeacher(false);
-      } finally {
-        setAuthReady(true);
-      }
+      const isSoleVerifiedTeacher = Boolean(
+        nextUser &&
+          nextUser.emailVerified &&
+          nextUser.email?.toLowerCase() === TEACHER_ADMIN_EMAIL.toLowerCase()
+      );
+      setIsTeacher(isSoleVerifiedTeacher);
+      setAuthReady(true);
     });
 
     return unsubscribe;

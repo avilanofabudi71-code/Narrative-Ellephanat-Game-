@@ -5,7 +5,7 @@
 2. **Verified Google Identity**: All authenticated reads and writes require `request.auth != null && request.auth.token.email_verified == true`.
 3. **Owner & Teacher Isolation**:
    - Students can read (`get`), list (filtered by `resource.data.ownerUid == request.auth.uid`), create, and update ONLY their own submission document (`/submissions/{submissionId}` where `submissionId == request.auth.uid` and `ownerUid == request.auth.uid`) and their own activity subcollection (`/submissions/{submissionId}/activities/{activityId}` where parent `ownerUid == request.auth.uid`).
-   - Only verified Teacher Admins (`lamidi71@guru.smp.belajar.id` or `/admins/{request.auth.uid}`) can list all submissions across the class, inspect any student's activity subcollection, import/upsert class roster entries on behalf of students, or delete submissions.
+   - Strictly ONLY the single verified Teacher Admin (`lamidi71@guru.smp.belajar.id` with `email_verified == true`) can list all submissions across the class, inspect any student's activity subcollection, import/upsert class roster entries on behalf of students, or delete submissions. No secondary admins can be added (`/admins/{userId}` is locked).
 4. **Strict Schema & Bounds**:
    - All string fields enforce `minLength` / `maxLength` bounds; all integer counters enforce range bounds (`0..800`, `0..200`, `0..80`, `0..20`, `0..4`).
    - All document IDs enforce `^[a-zA-Z0-9_-]+$` and `size() <= 128`.

@@ -79,17 +79,19 @@ export const FinalReport: React.FC<FinalReportProps> = ({
           </button>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playClick();
-                onOpenCollector();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
-            >
-              <Users className="h-4 w-4 text-emerald-700" />
-              Teacher Collector
-            </button>
+            {authState.isTeacher && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onOpenCollector();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+              >
+                <Users className="h-4 w-4 text-emerald-700" />
+                Teacher Collector
+              </button>
+            )}
             <button
               type="button"
               onClick={() => window.print()}

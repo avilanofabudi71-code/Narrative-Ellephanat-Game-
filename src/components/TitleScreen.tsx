@@ -151,7 +151,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               }}
               className="hover:text-emerald-800 font-semibold text-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Collect Scores
+              {authState.isTeacher ? 'Collect Scores' : 'Teacher Admin'}
             </button>
           </nav>
 
@@ -250,17 +250,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 Download Offline HTML
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onOpenCollector();
-                }}
-                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 transition-colors cursor-pointer"
-              >
-                <GraduationCap className="h-4 w-4 text-emerald-700" />
-                Collect Student Scores
-              </button>
+              {authState.isTeacher && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onOpenCollector();
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 transition-colors cursor-pointer"
+                >
+                  <GraduationCap className="h-4 w-4 text-emerald-700" />
+                  Collect Student Scores
+                </button>
+              )}
             </div>
 
             {/* Clean unboxed level overview strip */}
