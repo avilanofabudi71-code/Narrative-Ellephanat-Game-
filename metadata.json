@@ -1,0 +1,6 @@
+{
+  "name": "The Elephant's Adventure: 3D English Learning Game",
+  "description": "A 3D English educational adventure game for Grade VIII students based on English for Nusantara Chapters 1 and 2, covering vocabulary, grammar, simple past tense, and reading comprehension.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
