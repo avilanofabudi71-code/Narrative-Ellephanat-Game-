@@ -57,7 +57,7 @@ const html = `<!doctype html>
     <meta name="description" content="A 3D English educational adventure game for Grade VIII students based on English for Nusantara Chapters 1 and 2." />
     <style>${safeCss}</style>
   </head>
-  <body class="bg-[#F6F8F5] text-[#17231C] antialiased selection:bg-emerald-200 selection:text-emerald-950 overflow-hidden">
+  <body class="bg-[#F6F8F5] text-[#17231C] antialiased selection:bg-emerald-200 selection:text-emerald-950">
     <div id="root"></div>
     <script>${safeJs}</script>
   </body>

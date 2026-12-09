@@ -20,7 +20,7 @@ export default function App() {
   const [view, setView] = useState<ScreenView>('title');
   const [activeLevel, setActiveLevel] = useState<LevelId>(() => progress.lastPlayedLevel || 1);
 
-  // Modals
+  // Modals & 3D state
   const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [showObjectives, setShowObjectives] = useState(false);
   const [showTeacherGuide, setShowTeacherGuide] = useState(false);
@@ -29,6 +29,7 @@ export default function App() {
   const [nearestStationIndex, setNearestStationIndex] = useState<number | null>(null);
   const [unlockToast, setUnlockToast] = useState<{ title: string; subtitle: string } | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [sceneLoading, setSceneLoading] = useState(false);
 
   // Audio UI state
   const [muted, setMuted] = useState(false);
@@ -44,7 +45,7 @@ export default function App() {
     saveProgress(progress);
   }, [progress]);
 
-  // Compute completed stations for current active level (all questions in station answered)
+  // Compute completed stations for current active level
   const completedStationsForActive = useMemo(() => {
     const levelQs = QUESTION_BANK.filter((q) => q.level === activeLevel);
     const records = progress.levels[activeLevel].records;
@@ -65,48 +66,78 @@ export default function App() {
     sceneRef.current?.updateCompletedStations(completedStationsForActive);
   }, [completedStationsForActive]);
 
-  // Pause 3D movement when a challenge or study guide modal is open
+  // Pause 3D movement when a modal is open
   useEffect(() => {
     const modalOpen = activeStationIndex !== null || studyGuideLevel !== null;
     sceneRef.current?.setPaused(modalOpen);
   }, [activeStationIndex, studyGuideLevel]);
 
-  // Mount & dispose Three.js scene cleanly when entering/leaving 'playing' view
+  // Mount & dispose Three.js scene cleanly only when entering/exiting 'playing' view
   useEffect(() => {
     if (view !== 'playing' || !canvasMountRef.current) return;
 
-    let engine: ElephantWorldScene | null = null;
-    try {
-      engine = new ElephantWorldScene(canvasMountRef.current, {
-        onNearestStationChange: (idx) => setNearestStationIndex(idx),
-        onStationSelect: (idx) => {
-          soundEngine.playClick();
-          setActiveStationIndex(idx);
-        },
-        onStepSound: () => soundEngine.playStep(),
-        onJumpSound: () => soundEngine.playJump(),
-      });
-      sceneRef.current = engine;
-      engine.loadLevel(activeLevel, completedStationsRef.current);
-      setWebglError(null);
-    } catch {
-      setWebglError(
-        '3D graphics (WebGL) could not start in this browser. Please enable hardware acceleration or use Chrome/Edge/Firefox.'
-      );
-    }
+    let cancelled = false;
+    setSceneLoading(true);
+    setWebglError(null);
+
+    // Defer WebGL initialization by 1 animation frame so UI paints immediately on laptops
+    const initTimer = window.requestAnimationFrame(() => {
+      if (cancelled || !canvasMountRef.current) return;
+      try {
+        const engine = new ElephantWorldScene(canvasMountRef.current, {
+          onNearestStationChange: (idx) => setNearestStationIndex(idx),
+          onStationSelect: (idx) => {
+            soundEngine.playClick();
+            setActiveStationIndex(idx);
+          },
+          onStepSound: () => soundEngine.playStep(),
+          onJumpSound: () => soundEngine.playJump(),
+          onFirstFrame: () => setSceneLoading(false),
+        });
+        sceneRef.current = engine;
+        engine.loadLevel(activeLevel, completedStationsRef.current);
+      } catch {
+        setSceneLoading(false);
+        setWebglError(
+          '3D graphics (WebGL) could not start in this browser. Please enable hardware acceleration or use Chrome/Edge/Firefox.'
+        );
+      }
+    });
 
     return () => {
-      engine?.dispose();
+      cancelled = true;
+      window.cancelAnimationFrame(initTimer);
+      sceneRef.current?.dispose();
       sceneRef.current = null;
+      setSceneLoading(false);
     };
-  }, [view, activeLevel]);
+  }, [view]);
 
-  const handleStartWithProfile = (profile: StudentProfile) => {
+  // Switch levels cleanly without recreating WebGL context
+  useEffect(() => {
+    if (view === 'playing' && sceneRef.current) {
+      sceneRef.current.loadLevel(activeLevel, completedStationsRef.current);
+    }
+  }, [activeLevel, view]);
+
+  const handleEnterMapWithProfile = (profile: StudentProfile) => {
     setProgress((prev) => ({
       ...prev,
       profile,
     }));
     setView('map');
+  };
+
+  const handleQuickStart3D = (profile: StudentProfile, levelId: LevelId) => {
+    setProgress((prev) => ({
+      ...prev,
+      profile,
+      lastPlayedLevel: levelId,
+    }));
+    setActiveLevel(levelId);
+    setActiveStationIndex(null);
+    setNearestStationIndex(null);
+    setView('playing');
   };
 
   const handleEnterLevel = (levelId: LevelId) => {
@@ -117,74 +148,70 @@ export default function App() {
     setView('playing');
   };
 
-  const handleRecordAnswer = useCallback(
-    (record: AnswerRecord) => {
-      if (record.isCorrect) {
-        sceneRef.current?.triggerCelebration('celebrate');
-      } else {
-        sceneRef.current?.triggerCelebration('sad');
+  const handleRecordAnswer = useCallback((record: AnswerRecord) => {
+    if (record.isCorrect) {
+      sceneRef.current?.triggerCelebration('celebrate');
+    } else {
+      sceneRef.current?.triggerCelebration('sad');
+    }
+
+    setProgress((prev) => {
+      const lvl = prev.levels[record.level];
+      if (lvl.records[record.questionId]) return prev;
+
+      const nextRecords = { ...lvl.records, [record.questionId]: record };
+      const allRecords = Object.values(nextRecords);
+      const correctCount = allRecords.filter((r) => r.isCorrect).length;
+      const incorrectCount = allRecords.filter((r) => !r.isCorrect).length;
+      const score = correctCount * 10;
+      const cfg = LEVEL_CONFIGS[record.level];
+      const passed = score >= cfg.passScore;
+
+      const nextLevels = {
+        ...prev.levels,
+        [record.level]: {
+          ...lvl,
+          records: nextRecords,
+          answeredIds: Object.keys(nextRecords),
+          correctCount,
+          incorrectCount,
+          score,
+          completed: passed || lvl.completed,
+          starEarned: passed || lvl.starEarned,
+        },
+      };
+
+      let newlyUnlockedTitle: string | null = null;
+      if (passed && record.level < 4) {
+        const nextId = (record.level + 1) as LevelId;
+        if (!nextLevels[nextId].unlocked) {
+          nextLevels[nextId] = { ...nextLevels[nextId], unlocked: true };
+          newlyUnlockedTitle = LEVEL_CONFIGS[nextId].title;
+        }
       }
 
-      setProgress((prev) => {
-        const lvl = prev.levels[record.level];
-        if (lvl.records[record.questionId]) return prev;
+      const earnedTrophy = prev.friendshipTrophy || (record.level === 4 && passed);
 
-        const nextRecords = { ...lvl.records, [record.questionId]: record };
-        const allRecords = Object.values(nextRecords);
-        const correctCount = allRecords.filter((r) => r.isCorrect).length;
-        const incorrectCount = allRecords.filter((r) => !r.isCorrect).length;
-        const score = correctCount * 10;
-        const cfg = LEVEL_CONFIGS[record.level];
-        const passed = score >= cfg.passScore;
+      if (passed && !lvl.starEarned) {
+        soundEngine.playStar();
+        if (record.level === 2) soundEngine.playGateUnlock();
+        setUnlockToast({
+          title: `${cfg.rewardName} Earned!`,
+          subtitle: newlyUnlockedTitle
+            ? `${newlyUnlockedTitle} is now unlocked!`
+            : record.level === 4
+            ? 'You unlocked the Friendship Trophy!'
+            : 'Great job! Keep exploring or finish remaining questions.',
+        });
+      }
 
-        const nextLevels = {
-          ...prev.levels,
-          [record.level]: {
-            ...lvl,
-            records: nextRecords,
-            answeredIds: Object.keys(nextRecords),
-            correctCount,
-            incorrectCount,
-            score,
-            completed: passed || lvl.completed,
-            starEarned: passed || lvl.starEarned,
-          },
-        };
-
-        let newlyUnlockedTitle: string | null = null;
-        if (passed && record.level < 4) {
-          const nextId = (record.level + 1) as LevelId;
-          if (!nextLevels[nextId].unlocked) {
-            nextLevels[nextId] = { ...nextLevels[nextId], unlocked: true };
-            newlyUnlockedTitle = LEVEL_CONFIGS[nextId].title;
-          }
-        }
-
-        const earnedTrophy =
-          prev.friendshipTrophy || (record.level === 4 && passed);
-
-        if (passed && !lvl.starEarned) {
-          soundEngine.playStar();
-          if (record.level === 2) soundEngine.playGateUnlock();
-          setUnlockToast({
-            title: `${cfg.rewardName} Earned!`,
-            subtitle: newlyUnlockedTitle
-              ? `${newlyUnlockedTitle} is now unlocked!`
-              : record.level === 4
-              ? 'You unlocked the Friendship Trophy!'
-              : 'Great job! Keep exploring or finish remaining questions.',
-          });
-        }
-
-        return {
-          ...prev,
-          levels: nextLevels,
-          friendshipTrophy: earnedTrophy,
-        };
-      });
-    },
-    []
-  );
+      return {
+        ...prev,
+        levels: nextLevels,
+        friendshipTrophy: earnedTrophy,
+      };
+    });
+  }, []);
 
   const handleRestartAll = () => {
     const profile = progress.profile;
@@ -210,11 +237,18 @@ export default function App() {
   }, [activeLevel, activeStationIndex]);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden">
+    <div
+      className={
+        view === 'playing'
+          ? 'relative h-screen w-screen overflow-hidden'
+          : 'relative min-h-screen w-full overflow-x-hidden'
+      }
+    >
       {view === 'title' && (
         <TitleScreen
           existingProgress={progress}
-          onStartWithProfile={handleStartWithProfile}
+          onEnterMapWithProfile={handleEnterMapWithProfile}
+          onQuickStart3D={handleQuickStart3D}
           onOpenHowToPlay={() => setShowHowToPlay(true)}
           onOpenObjectives={() => setShowObjectives(true)}
           onOpenTeacherGuide={() => setShowTeacherGuide(true)}
@@ -248,6 +282,19 @@ export default function App() {
             ref={canvasMountRef}
             className="fixed inset-0 z-0 h-full w-full bg-[#cbe8f4]"
           />
+
+          {sceneLoading && !webglError && (
+            <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#cbe8f4]/90 p-6">
+              <div className="rounded-2xl border border-slate-200 bg-white px-7 py-5 text-center shadow-lg space-y-2">
+                <p className="font-display text-lg font-bold text-emerald-900">
+                  Preparing 3D World...
+                </p>
+                <p className="text-xs text-slate-600">
+                  {LEVEL_CONFIGS[activeLevel].title}
+                </p>
+              </div>
+            </div>
+          )}
 
           {webglError && (
             <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-900/80 p-6">

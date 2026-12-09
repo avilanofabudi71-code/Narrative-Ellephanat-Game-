@@ -41,8 +41,8 @@ function addTropicalTrees(
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, positions.length);
   const crowns = new THREE.InstancedMesh(crownGeo, leafMat, positions.length * 2);
-  trunks.castShadow = true;
-  crowns.castShadow = true;
+  trunks.castShadow = false;
+  crowns.castShadow = false;
 
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();

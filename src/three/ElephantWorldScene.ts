@@ -10,6 +10,7 @@ export interface SceneCallbacks {
   onStationSelect: (stationIndex: number) => void;
   onStepSound: () => void;
   onJumpSound: () => void;
+  onFirstFrame?: () => void;
 }
 
 // Pre-allocated math helpers (zero GC inside animation loop)
@@ -59,6 +60,7 @@ export class ElephantWorldScene {
   private pointerDownPos = { x: 0, y: 0 };
   private currentNearest: number | null = null;
   private paused = false;
+  private hasRenderedFirstFrame = false;
 
   constructor(container: HTMLElement, callbacks: SceneCallbacks) {
     this.container = container;
@@ -81,16 +83,20 @@ export class ElephantWorldScene {
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
+      failIfMajorPerformanceCaveat: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    this.renderer.setSize(
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight
+    );
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -100,13 +106,19 @@ export class ElephantWorldScene {
     this.scene.background = new THREE.Color(0xcce8f4);
     this.scene.fog = new THREE.FogExp2(0xcce8f4, 0.0115);
 
-    const aspect = (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight);
+    const aspect =
+      (container.clientWidth || window.innerWidth) /
+      (container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(54, aspect, 0.2, 180);
 
     // Studio environment reflection for metallic/crystal accents
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmremGenerator.dispose();
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmremGenerator.dispose();
+    } catch {
+      // Fallback gracefully on restricted GPU drivers
+    }
 
     // Warm/Cool 3-point outdoor lighting rig
     const hemi = new THREE.HemisphereLight(0xdbeafe, 0x3f6212, 0.85);
@@ -174,9 +186,6 @@ export class ElephantWorldScene {
 
     this.bindEvents();
     this.loadLevel(1);
-    if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
-    }
     this.startLoop();
   }
 
@@ -430,6 +439,11 @@ export class ElephantWorldScene {
 
       this.update(delta, elapsed);
       this.renderer.render(this.scene, this.camera);
+
+      if (!this.hasRenderedFirstFrame) {
+        this.hasRenderedFirstFrame = true;
+        this.callbacks.onFirstFrame?.();
+      }
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
