@@ -6,18 +6,27 @@ import { GameHUD } from './components/GameHUD';
 import { HowToPlayModal, ObjectivesModal, TeacherGuideModal } from './components/InfoModals';
 import { LevelSelect } from './components/LevelSelect';
 import { StudyGuideModal } from './components/StudyGuideModal';
+import { TeacherCollectorScreen } from './components/TeacherCollectorScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { LEVEL_CONFIGS, QUESTION_BANK } from './data/questions';
 import { ElephantWorldScene } from './three/ElephantWorldScene';
 import { AnswerRecord, GameProgress, LevelId, StudentProfile } from './types/game';
 import { soundEngine } from './utils/audio';
-import { clearProgress, createInitialProgress, loadProgress, saveProgress } from './utils/storage';
+import {
+  buildStudentSubmission,
+  clearProgress,
+  createInitialProgress,
+  loadProgress,
+  saveProgress,
+  upsertStudentToRoster,
+} from './utils/storage';
 
-type ScreenView = 'title' | 'map' | 'playing' | 'report';
+type ScreenView = 'title' | 'map' | 'playing' | 'report' | 'collector';
 
 export default function App() {
   const [progress, setProgress] = useState<GameProgress>(() => loadProgress());
   const [view, setView] = useState<ScreenView>('title');
+  const [collectorReturnView, setCollectorReturnView] = useState<Exclude<ScreenView, 'collector'>>('title');
   const [activeLevel, setActiveLevel] = useState<LevelId>(() => progress.lastPlayedLevel || 1);
 
   // Modals & 3D state
@@ -40,9 +49,13 @@ export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<ElephantWorldScene | null>(null);
 
-  // Persist progress changes
+  // Persist progress changes & automatically sync to Teacher Roster
   useEffect(() => {
     saveProgress(progress);
+    const sub = buildStudentSubmission(progress);
+    if (sub) {
+      upsertStudentToRoster(sub);
+    }
   }, [progress]);
 
   // Compute completed stations for current active level
@@ -213,6 +226,25 @@ export default function App() {
     });
   }, []);
 
+  const handleOpenCollector = (from: Exclude<ScreenView, 'collector'>) => {
+    setCollectorReturnView(from);
+    setView('collector');
+  };
+
+  const handleSwitchStudent = () => {
+    const sub = buildStudentSubmission(progress);
+    if (sub) {
+      upsertStudentToRoster(sub);
+    }
+    clearProgress();
+    const fresh = createInitialProgress(null);
+    setProgress(fresh);
+    setActiveLevel(1);
+    setActiveStationIndex(null);
+    setUnlockToast(null);
+    setView('title');
+  };
+
   const handleRestartAll = () => {
     const profile = progress.profile;
     clearProgress();
@@ -252,6 +284,7 @@ export default function App() {
           onOpenHowToPlay={() => setShowHowToPlay(true)}
           onOpenObjectives={() => setShowObjectives(true)}
           onOpenTeacherGuide={() => setShowTeacherGuide(true)}
+          onOpenCollector={() => handleOpenCollector('title')}
         />
       )}
 
@@ -261,6 +294,8 @@ export default function App() {
           onSelectLevel={handleEnterLevel}
           onOpenStudyGuide={(lvl) => setStudyGuideLevel(lvl)}
           onOpenReport={() => setView('report')}
+          onOpenCollector={() => handleOpenCollector('map')}
+          onSwitchStudent={handleSwitchStudent}
           onBackToTitle={() => setView('title')}
           onRestartAll={handleRestartAll}
         />
@@ -272,7 +307,13 @@ export default function App() {
           onReplayLevel={handleEnterLevel}
           onRestartAll={handleRestartAll}
           onBackToMap={() => setView('map')}
+          onOpenCollector={() => handleOpenCollector('report')}
+          onSwitchStudent={handleSwitchStudent}
         />
+      )}
+
+      {view === 'collector' && (
+        <TeacherCollectorScreen onBack={() => setView(collectorReturnView)} />
       )}
 
       {view === 'playing' && (

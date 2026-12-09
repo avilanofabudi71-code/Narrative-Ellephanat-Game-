@@ -9,6 +9,8 @@ import {
   RotateCcw,
   Star,
   Trophy,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 import { LEVEL_CONFIGS } from '../data/questions';
 import { GameProgress, LevelId } from '../types/game';
@@ -19,6 +21,8 @@ interface LevelSelectProps {
   onSelectLevel: (levelId: LevelId) => void;
   onOpenStudyGuide: (levelId: LevelId) => void;
   onOpenReport: () => void;
+  onOpenCollector: () => void;
+  onSwitchStudent: () => void;
   onBackToTitle: () => void;
   onRestartAll: () => void;
 }
@@ -28,6 +32,8 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
   onSelectLevel,
   onOpenStudyGuide,
   onOpenReport,
+  onOpenCollector,
+  onSwitchStudent,
   onBackToTitle,
   onRestartAll,
 }) => {
@@ -64,7 +70,18 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onOpenCollector();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Users className="h-4 w-4 text-emerald-700" />
+              Collect Scores
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -96,7 +113,7 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => {
@@ -107,6 +124,17 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
               >
                 <BookOpen className="h-4 w-4 text-emerald-700" />
                 Study Guide
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onSwitchStudent();
+                }}
+                className="inline-flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm font-semibold text-sky-900 hover:bg-sky-100 cursor-pointer"
+              >
+                <UserPlus className="h-4 w-4" />
+                Next Student
               </button>
               <button
                 type="button"

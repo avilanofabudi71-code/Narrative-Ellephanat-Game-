@@ -2,21 +2,28 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Copy,
+  Download,
   Printer,
   RotateCcw,
   Star,
   Trophy,
+  UserPlus,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { LEVEL_CONFIGS } from '../data/questions';
 import { GameProgress, getMasteryBadge, LevelId } from '../types/game';
 import { soundEngine } from '../utils/audio';
+import { buildStudentSubmission, upsertStudentToRoster } from '../utils/storage';
 
 interface FinalReportProps {
   progress: GameProgress;
   onReplayLevel: (levelId: LevelId) => void;
   onRestartAll: () => void;
   onBackToMap: () => void;
+  onOpenCollector: () => void;
+  onSwitchStudent: () => void;
 }
 
 export const FinalReport: React.FC<FinalReportProps> = ({
@@ -24,8 +31,12 @@ export const FinalReport: React.FC<FinalReportProps> = ({
   onReplayLevel,
   onRestartAll,
   onBackToMap,
+  onOpenCollector,
+  onSwitchStudent,
 }) => {
   const [showReview, setShowReview] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [savedToRoster, setSavedToRoster] = useState(false);
 
   const levelIds: LevelId[] = [1, 2, 3, 4];
   const totalScore = levelIds.reduce((sum, id) => sum + progress.levels[id].score, 0);
@@ -59,7 +70,18 @@ export const FinalReport: React.FC<FinalReportProps> = ({
             Back to Level Map
           </button>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onOpenCollector();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+            >
+              <Users className="h-4 w-4 text-emerald-700" />
+              Teacher Collector
+            </button>
             <button
               type="button"
               onClick={() => window.print()}
@@ -138,6 +160,87 @@ export const FinalReport: React.FC<FinalReportProps> = ({
               ? ` Suggested review focus: ${weakAreas.join(', ')}.`
               : ' You showed strong mastery across all four levels!'}
           </p>
+
+          {/* Submit / Export to Teacher */}
+          <div className="no-print rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="font-display text-sm font-bold text-emerald-950">
+                Submit Result to Teacher · Kirim Hasil ke Guru
+              </p>
+              <p className="text-xs text-emerald-800 mt-0.5">
+                Save to this computer’s class roster, or download/copy your score file to send to your teacher.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const sub = buildStudentSubmission(progress);
+                  if (sub) {
+                    upsertStudentToRoster(sub);
+                    setSavedToRoster(true);
+                    soundEngine.playCorrect();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {savedToRoster ? 'Saved to Class Roster' : 'Save to Class Roster'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const sub = buildStudentSubmission(progress);
+                  if (!sub) return;
+                  soundEngine.playClick();
+                  const blob = new Blob([JSON.stringify(sub, null, 2)], {
+                    type: 'application/json',
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  const safeName = sub.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                  a.download = `result-${safeName}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Result (.json)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const sub = buildStudentSubmission(progress);
+                  if (!sub) return;
+                  navigator.clipboard?.writeText(JSON.stringify(sub)).then(() => {
+                    soundEngine.playClick();
+                    setCopiedCode(true);
+                    setTimeout(() => setCopiedCode(false), 2500);
+                  }).catch(() => {});
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                {copiedCode ? 'Copied Score Code!' : 'Copy Score Code'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onSwitchStudent();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Next Student
+              </button>
+            </div>
+          </div>
         </section>
 
         {/* Level-by-Level Breakdown */}

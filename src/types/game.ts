@@ -128,6 +128,30 @@ export interface GameProgress {
   lastPlayedLevel: LevelId;
 }
 
+export interface StudentSubmission {
+  id: string;
+  name: string;
+  studentClass: string;
+  updatedAt: string;
+  totalScore: number;
+  maxScore: number;
+  percentage: number;
+  masteryLabel: string;
+  totalCorrect: number;
+  totalIncorrect: number;
+  totalAnswered: number;
+  starsEarned: number;
+  friendshipTrophy: boolean;
+  levelScores: Record<LevelId, {
+    score: number;
+    correct: number;
+    incorrect: number;
+    answered: number;
+    completed: boolean;
+  }>;
+  activities: AnswerRecord[];
+}
+
 export interface VocabCard {
   word: string;
   category: 'Animals' | 'Feelings' | 'Character Traits' | 'Actions';
