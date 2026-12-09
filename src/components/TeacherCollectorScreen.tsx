@@ -1,13 +1,18 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
   ClipboardPaste,
+  Cloud,
+  CloudUpload,
   Download,
   FileSpreadsheet,
   FolderUp,
+  LogIn,
+  LogOut,
   Printer,
   Search,
+  ShieldCheck,
   Star,
   Trash2,
   Trophy,
@@ -16,7 +21,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import { LEVEL_CONFIGS } from '../data/questions';
-import { LevelId, StudentSubmission } from '../types/game';
+import { TEACHER_ADMIN_EMAIL } from '../firebase';
+import {
+  deleteCloudSubmission,
+  fetchSubmissionActivitiesFromCloud,
+  FirebaseAuthState,
+  importSubmissionsToCloud,
+  subscribeTeacherSubmissions,
+} from '../services/firestoreSync';
+import { AnswerRecord, LevelId, StudentSubmission } from '../types/game';
 import { soundEngine } from '../utils/audio';
 import {
   clearTeacherRoster,
@@ -27,17 +40,25 @@ import {
 } from '../utils/storage';
 
 interface TeacherCollectorScreenProps {
+  authState: FirebaseAuthState;
   onBack: () => void;
 }
 
 export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
+  authState,
   onBack,
 }) => {
-  const [roster, setRoster] = useState<StudentSubmission[]>(() => loadTeacherRoster());
-  const [selectedId, setSelectedId] = useState<string | null>(() => {
-    const initial = loadTeacherRoster();
-    return initial[0]?.id ?? null;
-  });
+  const [localRoster, setLocalRoster] = useState<StudentSubmission[]>(() =>
+    loadTeacherRoster().map((s) => ({ ...s, source: 'local' as const }))
+  );
+  const [cloudRoster, setCloudRoster] = useState<StudentSubmission[]>([]);
+  const [cloudActivitiesCache, setCloudActivitiesCache] = useState<
+    Record<string, AnswerRecord[]>
+  >({});
+  const [loadingActivitiesId, setLoadingActivitiesId] = useState<string | null>(null);
+  const [syncingToCloud, setSyncingToCloud] = useState(false);
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [classFilter, setClassFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activityFilter, setActivityFilter] = useState<'all' | 'correct' | 'incorrect'>('all');
@@ -47,6 +68,59 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
     null
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Live Firestore subscription when signed in as verified Teacher Admin
+  useEffect(() => {
+    if (!authState.authReady || !authState.user?.emailVerified || !authState.isTeacher) {
+      setCloudRoster([]);
+      return;
+    }
+
+    const unsubscribe = subscribeTeacherSubmissions((rows) => {
+      setCloudRoster(rows);
+    });
+
+    return unsubscribe;
+  }, [authState.authReady, authState.user?.uid, authState.user?.emailVerified, authState.isTeacher]);
+
+  // Combine Cloud roster + Local-only rows (deduping identical name+class if Cloud already covers it)
+  const roster = useMemo(() => {
+    const cloudByKey = new Map<string, StudentSubmission>();
+    cloudRoster.forEach((c) => {
+      const key = `${c.name.trim().toLowerCase()}__${c.studentClass.trim().toLowerCase()}`;
+      cloudByKey.set(key, {
+        ...c,
+        activities: cloudActivitiesCache[c.id] ?? c.activities,
+      });
+    });
+
+    const merged: StudentSubmission[] = Array.from(cloudByKey.values());
+    localRoster.forEach((loc) => {
+      const key = `${loc.name.trim().toLowerCase()}__${loc.studentClass.trim().toLowerCase()}`;
+      const existingCloud = cloudByKey.get(key);
+      if (!existingCloud || loc.totalAnswered > existingCloud.totalAnswered) {
+        if (!existingCloud) {
+          merged.push({ ...loc, source: 'local' });
+        }
+      }
+    });
+
+    return merged.sort((a, b) => a.name.localeCompare(b.name));
+  }, [cloudRoster, localRoster, cloudActivitiesCache]);
+
+  const localOnlyCount = useMemo(() => {
+    const cloudKeys = new Set(
+      cloudRoster.map(
+        (c) => `${c.name.trim().toLowerCase()}__${c.studentClass.trim().toLowerCase()}`
+      )
+    );
+    return localRoster.filter(
+      (loc) =>
+        !cloudKeys.has(
+          `${loc.name.trim().toLowerCase()}__${loc.studentClass.trim().toLowerCase()}`
+        )
+    ).length;
+  }, [cloudRoster, localRoster]);
 
   const uniqueClasses = useMemo(() => {
     const set = new Set(roster.map((s) => s.studentClass).filter(Boolean));
@@ -69,6 +143,29 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
     () => roster.find((s) => s.id === selectedId) ?? filteredRoster[0] ?? null,
     [roster, selectedId, filteredRoster]
   );
+
+  // Lazy-load activities subcollection when teacher selects a cloud student
+  useEffect(() => {
+    if (!selectedStudent || selectedStudent.source !== 'cloud') return;
+    if (!authState.isTeacher || !authState.user?.emailVerified) return;
+    if (cloudActivitiesCache[selectedStudent.id]) return;
+
+    let cancelled = false;
+    setLoadingActivitiesId(selectedStudent.id);
+    fetchSubmissionActivitiesFromCloud(selectedStudent.id)
+      .then((acts) => {
+        if (!cancelled) {
+          setCloudActivitiesCache((prev) => ({ ...prev, [selectedStudent.id]: acts }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingActivitiesId(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStudent?.id, selectedStudent?.source, authState.isTeacher, authState.user?.emailVerified]);
 
   const stats = useMemo(() => {
     if (filteredRoster.length === 0) {
@@ -108,15 +205,29 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
     }
 
     if (imported.length > 0) {
-      const updated = importSubmissionsToRoster(imported);
-      setRoster(updated);
+      const updated = importSubmissionsToRoster(imported).map((s) => ({
+        ...s,
+        source: 'local' as const,
+      }));
+      setLocalRoster(updated);
       setSelectedId(imported[0].id || updated[0]?.id || null);
+
+      let cloudUploaded = 0;
+      if (authState.isTeacher && authState.user?.emailVerified) {
+        setSyncingToCloud(true);
+        try {
+          cloudUploaded = await importSubmissionsToCloud(imported);
+        } finally {
+          setSyncingToCloud(false);
+        }
+      }
+
       soundEngine.playCorrect();
       setStatusMessage({
         type: 'ok',
         text: `Imported ${imported.length} student result(s)${
-          failedCount > 0 ? ` (${failedCount} invalid file skipped)` : ''
-        }.`,
+          cloudUploaded > 0 ? ' and synced to Firebase Cloud' : ''
+        }${failedCount > 0 ? ` (${failedCount} invalid file skipped)` : ''}.`,
       });
     } else {
       soundEngine.playWrong();
@@ -129,7 +240,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
     e.target.value = '';
   };
 
-  const handlePasteImport = () => {
+  const handlePasteImport = async () => {
     const raw = pasteText.trim();
     if (!raw) return;
     try {
@@ -137,15 +248,31 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
       const list: StudentSubmission[] = Array.isArray(parsed) ? parsed : [parsed];
       const valid = list.filter((s) => s && s.name && s.levelScores);
       if (valid.length === 0) throw new Error('Invalid format');
-      const updated = importSubmissionsToRoster(valid);
-      setRoster(updated);
+      const updated = importSubmissionsToRoster(valid).map((s) => ({
+        ...s,
+        source: 'local' as const,
+      }));
+      setLocalRoster(updated);
       setSelectedId(valid[0].id || updated[0]?.id || null);
       setPasteText('');
       setShowPasteBox(false);
+
+      let cloudUploaded = 0;
+      if (authState.isTeacher && authState.user?.emailVerified) {
+        setSyncingToCloud(true);
+        try {
+          cloudUploaded = await importSubmissionsToCloud(valid);
+        } finally {
+          setSyncingToCloud(false);
+        }
+      }
+
       soundEngine.playCorrect();
       setStatusMessage({
         type: 'ok',
-        text: `Added ${valid.length} student submission(s) to the gradebook.`,
+        text: `Added ${valid.length} student submission(s) to the gradebook${
+          cloudUploaded > 0 ? ' (synced to Firebase Cloud)' : ''
+        }.`,
       });
     } catch {
       soundEngine.playWrong();
@@ -153,6 +280,21 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
         type: 'err',
         text: 'Invalid result code. Ask the student to click "Copy Score Code" on their Final Report.',
       });
+    }
+  };
+
+  const handlePushLocalToCloud = async () => {
+    if (!authState.isTeacher || localRoster.length === 0) return;
+    setSyncingToCloud(true);
+    try {
+      const count = await importSubmissionsToCloud(localRoster);
+      soundEngine.playCorrect();
+      setStatusMessage({
+        type: 'ok',
+        text: `Uploaded ${count} local submission(s) to Firebase Cloud.`,
+      });
+    } finally {
+      setSyncingToCloud(false);
     }
   };
 
@@ -182,21 +324,27 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleDeleteStudent = (id: string) => {
+  const handleDeleteStudent = async (st: StudentSubmission) => {
     soundEngine.playClick();
-    const next = removeStudentFromRoster(id);
-    setRoster(next);
-    if (selectedId === id) {
-      setSelectedId(next[0]?.id ?? null);
+    if (st.source === 'cloud' && authState.isTeacher) {
+      await deleteCloudSubmission(st.id);
+    } else {
+      const next = removeStudentFromRoster(st.id).map((s) => ({
+        ...s,
+        source: 'local' as const,
+      }));
+      setLocalRoster(next);
+    }
+    if (selectedId === st.id) {
+      setSelectedId(null);
     }
   };
 
-  const handleClearAll = () => {
+  const handleClearLocal = () => {
     soundEngine.playClick();
-    const next = clearTeacherRoster();
-    setRoster(next);
-    setSelectedId(null);
-    setStatusMessage({ type: 'ok', text: 'Class roster cleared.' });
+    clearTeacherRoster();
+    setLocalRoster([]);
+    setStatusMessage({ type: 'ok', text: 'Local device cache cleared.' });
   };
 
   const filteredActivities = useMemo(() => {
@@ -292,6 +440,98 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
       </header>
 
       <main className="mx-auto max-w-7xl px-4 sm:px-6 py-6 space-y-6">
+        {/* Firebase Cloud Teacher Connection Banner */}
+        <section className="no-print rounded-2xl border border-slate-200 bg-white p-4 sm:px-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                authState.isTeacher
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {authState.isTeacher ? (
+                <ShieldCheck className="h-5 w-5" />
+              ) : (
+                <Cloud className="h-5 w-5" />
+              )}
+            </div>
+            <div>
+              {authState.isTeacher ? (
+                <>
+                  <p className="text-sm font-bold text-slate-900">
+                    Firebase Cloud Gradebook Connected
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Signed in as <span className="font-semibold">{authState.user?.email}</span> · Live-syncing student submissions across devices.
+                  </p>
+                </>
+              ) : authState.user ? (
+                <>
+                  <p className="text-sm font-bold text-slate-900">
+                    Signed in as {authState.user.email}
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Cloud class roster requires the teacher Google account ({TEACHER_ADMIN_EMAIL}). Local device imports remain available below.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-bold text-slate-900">
+                    Connect Firebase Cloud Gradebook
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Sign in with your teacher Google account ({TEACHER_ADMIN_EMAIL}) to collect student scores and activity logs online in real time.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {authState.isTeacher && localOnlyCount > 0 && (
+              <button
+                type="button"
+                disabled={syncingToCloud}
+                onClick={() => void handlePushLocalToCloud()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+              >
+                <CloudUpload className="h-4 w-4 text-emerald-700" />
+                {syncingToCloud
+                  ? 'Uploading...'
+                  : `Upload ${localOnlyCount} Local Record(s) to Cloud`}
+              </button>
+            )}
+
+            {authState.user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  void authState.signOut();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authState.signingIn || !authState.authReady}
+                onClick={() => {
+                  soundEngine.playClick();
+                  void authState.signIn();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              >
+                <LogIn className="h-4 w-4" />
+                {authState.signingIn ? 'Opening Google Sign-In...' : 'Sign in as Teacher (Google)'}
+              </button>
+            )}
+          </div>
+        </section>
+
         {/* Status Message */}
         {statusMessage && (
           <div
@@ -321,7 +561,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
                   Paste Student Result Code
                 </h2>
                 <p className="text-xs text-slate-500">
-                  When a student clicks "Copy Score Code" on their device (e.g. via WhatsApp or Google Classroom), paste it here to add them to your gradebook.
+                  When a student clicks "Copy Score Code" on an offline device, paste it here to add them to your gradebook.
                 </p>
               </div>
               <button
@@ -342,7 +582,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={handlePasteImport}
+                onClick={() => void handlePasteImport()}
                 className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
               >
                 Add Student to Roster
@@ -363,13 +603,15 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-xs font-medium text-slate-500">Class Average</p>
             <p className="font-mono-num text-2xl font-bold text-emerald-800 mt-1">
-              {stats.avgScore} <span className="text-sm font-normal text-slate-500">({stats.avgPct}%)</span>
+              {stats.avgScore}{' '}
+              <span className="text-sm font-normal text-slate-500">({stats.avgPct}%)</span>
             </p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-xs font-medium text-slate-500">Highest Score</p>
             <p className="font-mono-num text-2xl font-bold text-amber-600 mt-1">
-              {stats.topScore} <span className="text-sm font-normal text-slate-500">/ 800</span>
+              {stats.topScore}{' '}
+              <span className="text-sm font-normal text-slate-500">/ 800</span>
             </p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -411,24 +653,24 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
 
           <div className="flex items-center gap-2">
             {roster.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleExportAllJson}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Backup JSON
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearAll}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Clear Roster
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={handleExportAllJson}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Backup JSON
+              </button>
+            )}
+            {localRoster.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearLocal}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear Local Cache
+              </button>
             )}
           </div>
         </section>
@@ -441,7 +683,9 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
               No Student Activities Recorded Yet
             </h2>
             <p className="mx-auto max-w-xl text-sm text-slate-600">
-              Students who play on this computer are recorded automatically here. To collect scores from other student laptops or phones, have students click <strong>Download Result (.json)</strong> or <strong>Copy Score Code</strong> on their Final Report, then import them above.
+              {authState.isTeacher
+                ? 'Waiting for students to sign in with Google and complete challenges, or import offline .json result files above.'
+                : 'Sign in with your teacher Google account above to load live Firebase submissions, or import offline student .json files.'}
             </p>
           </section>
         ) : (
@@ -484,7 +728,15 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
                           }`}
                         >
                           <td className="px-4 py-3">
-                            <p className="font-semibold text-slate-900 text-sm">{st.name}</p>
+                            <p className="font-semibold text-slate-900 text-sm flex items-center gap-1.5">
+                              <span>{st.name}</span>
+                              {st.source === 'cloud' && (
+                                <Cloud
+                                  className="h-3.5 w-3.5 text-emerald-700 shrink-0"
+                                  aria-label="Synced in Firebase"
+                                />
+                              )}
+                            </p>
                             <p className="text-[11px] text-slate-500">{st.studentClass}</p>
                           </td>
                           <td className="px-2.5 py-3 text-right font-mono-num text-slate-700">
@@ -514,7 +766,7 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
                               aria-label={`Remove ${st.name}`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleDeleteStudent(st.id);
+                                void handleDeleteStudent(st);
                               }}
                               className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                             >
@@ -536,7 +788,8 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
                   <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
                     <div>
                       <p className="text-xs font-medium text-emerald-800">
-                        Student Activity Details
+                        Student Activity Details ·{' '}
+                        {selectedStudent.source === 'cloud' ? 'Firebase Cloud' : 'Local File'}
                       </p>
                       <h3 className="font-display text-lg font-bold text-slate-900">
                         {selectedStudent.name}
@@ -602,7 +855,11 @@ export const TeacherCollectorScreen: React.FC<TeacherCollectorScreenProps> = ({
 
                   {/* Scrollable Activity Feed */}
                   <div className="max-h-[420px] overflow-y-auto space-y-2.5 pr-1">
-                    {filteredActivities.length === 0 ? (
+                    {loadingActivitiesId === selectedStudent.id ? (
+                      <p className="text-xs text-slate-500 py-4 text-center">
+                        Loading question activities from Firebase...
+                      </p>
+                    ) : filteredActivities.length === 0 ? (
                       <p className="text-xs text-slate-500 py-4 text-center">
                         No matching activities recorded for this filter.
                       </p>

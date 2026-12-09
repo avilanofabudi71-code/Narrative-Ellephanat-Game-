@@ -1,0 +1,218 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable Hardened Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isTeacherAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'lamidi71@guru.smp.belajar.id' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+        'ownerUid', 'name', 'studentClass', 'totalScore', 'maxScore',
+        'percentage', 'masteryLabel', 'totalCorrect', 'totalIncorrect',
+        'totalAnswered', 'starsEarned', 'friendshipTrophy',
+        'l1Score', 'l1Correct', 'l1Incorrect', 'l1Answered', 'l1Completed',
+        'l2Score', 'l2Correct', 'l2Incorrect', 'l2Answered', 'l2Completed',
+        'l3Score', 'l3Correct', 'l3Incorrect', 'l3Answered', 'l3Completed',
+        'l4Score', 'l4Correct', 'l4Incorrect', 'l4Answered', 'l4Completed',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid', 'name', 'studentClass', 'totalScore', 'maxScore',
+        'percentage', 'masteryLabel', 'totalCorrect', 'totalIncorrect',
+        'totalAnswered', 'starsEarned', 'friendshipTrophy',
+        'l1Score', 'l1Correct', 'l1Incorrect', 'l1Answered', 'l1Completed',
+        'l2Score', 'l2Correct', 'l2Incorrect', 'l2Answered', 'l2Completed',
+        'l3Score', 'l3Correct', 'l3Incorrect', 'l3Answered', 'l3Completed',
+        'l4Score', 'l4Correct', 'l4Incorrect', 'l4Answered', 'l4Completed',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      data.studentClass is string && data.studentClass.size() >= 1 && data.studentClass.size() <= 80 &&
+      data.totalScore is int && data.totalScore >= 0 && data.totalScore <= 800 &&
+      data.maxScore is int && data.maxScore == 800 &&
+      data.percentage is int && data.percentage >= 0 && data.percentage <= 100 &&
+      data.masteryLabel in ['Excellent', 'Very Good', 'Good', 'Developing', 'Needs More Practice'] &&
+      data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= 80 &&
+      data.totalIncorrect is int && data.totalIncorrect >= 0 && data.totalIncorrect <= 80 &&
+      data.totalAnswered is int && data.totalAnswered >= 0 && data.totalAnswered <= 80 &&
+      data.totalAnswered == data.totalCorrect + data.totalIncorrect &&
+      data.starsEarned is int && data.starsEarned >= 0 && data.starsEarned <= 4 &&
+      data.friendshipTrophy is bool &&
+      data.l1Score is int && data.l1Score >= 0 && data.l1Score <= 200 &&
+      data.l1Correct is int && data.l1Correct >= 0 && data.l1Correct <= 20 &&
+      data.l1Incorrect is int && data.l1Incorrect >= 0 && data.l1Incorrect <= 20 &&
+      data.l1Answered is int && data.l1Answered >= 0 && data.l1Answered <= 20 &&
+      data.l1Completed is bool &&
+      data.l2Score is int && data.l2Score >= 0 && data.l2Score <= 200 &&
+      data.l2Correct is int && data.l2Correct >= 0 && data.l2Correct <= 20 &&
+      data.l2Incorrect is int && data.l2Incorrect >= 0 && data.l2Incorrect <= 20 &&
+      data.l2Answered is int && data.l2Answered >= 0 && data.l2Answered <= 20 &&
+      data.l2Completed is bool &&
+      data.l3Score is int && data.l3Score >= 0 && data.l3Score <= 200 &&
+      data.l3Correct is int && data.l3Correct >= 0 && data.l3Correct <= 20 &&
+      data.l3Incorrect is int && data.l3Incorrect >= 0 && data.l3Incorrect <= 20 &&
+      data.l3Answered is int && data.l3Answered >= 0 && data.l3Answered <= 20 &&
+      data.l3Completed is bool &&
+      data.l4Score is int && data.l4Score >= 0 && data.l4Score <= 200 &&
+      data.l4Correct is int && data.l4Correct >= 0 && data.l4Correct <= 20 &&
+      data.l4Incorrect is int && data.l4Incorrect >= 0 && data.l4Incorrect <= 20 &&
+      data.l4Answered is int && data.l4Answered >= 0 && data.l4Answered <= 20 &&
+      data.l4Completed is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll([
+        'ownerUid', 'questionId', 'level', 'prompt', 'studentAnswer',
+        'correctAnswer', 'isCorrect', 'usedHint', 'pointsEarned',
+        'explanation', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid', 'questionId', 'level', 'prompt', 'studentAnswer',
+        'correctAnswer', 'isCorrect', 'usedHint', 'pointsEarned',
+        'explanation', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.ownerUid) &&
+      isValidId(data.questionId) && data.questionId.size() <= 32 &&
+      data.level is int && data.level >= 1 && data.level <= 4 &&
+      data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 500 &&
+      data.studentAnswer is string && data.studentAnswer.size() >= 1 && data.studentAnswer.size() <= 600 &&
+      data.correctAnswer is string && data.correctAnswer.size() >= 1 && data.correctAnswer.size() <= 600 &&
+      data.isCorrect is bool &&
+      data.usedHint is bool &&
+      data.pointsEarned is int && (data.pointsEarned == 0 || data.pointsEarned == 10) &&
+      data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 600 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Admins collection (managed only by primary teacher admin)
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (userId == request.auth.uid || isTeacherAdmin());
+      allow list: if isTeacherAdmin();
+      allow create: if isTeacherAdmin() && isValidId(userId) &&
+        incoming().keys().hasAll(['uid', 'role', 'createdAt']) &&
+        incoming().keys().hasOnly(['uid', 'role', 'createdAt']) &&
+        incoming().uid == userId &&
+        incoming().role == 'teacher' &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isTeacherAdmin() && isValidId(userId);
+    }
+
+    // Student Submissions
+    match /submissions/{submissionId} {
+      allow get: if isVerifiedUser() && isValidId(submissionId) &&
+        (existing().ownerUid == request.auth.uid || isTeacherAdmin());
+
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerUid == request.auth.uid || isTeacherAdmin());
+
+      allow create: if isVerifiedUser() && isValidId(submissionId) &&
+        isValidSubmission(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (submissionId == request.auth.uid && incoming().ownerUid == request.auth.uid) ||
+          isTeacherAdmin()
+        );
+
+      allow update: if isVerifiedUser() && isValidId(submissionId) &&
+        isValidSubmission(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'studentClass', 'totalScore', 'maxScore',
+          'percentage', 'masteryLabel', 'totalCorrect', 'totalIncorrect',
+          'totalAnswered', 'starsEarned', 'friendshipTrophy',
+          'l1Score', 'l1Correct', 'l1Incorrect', 'l1Answered', 'l1Completed',
+          'l2Score', 'l2Correct', 'l2Incorrect', 'l2Answered', 'l2Completed',
+          'l3Score', 'l3Correct', 'l3Incorrect', 'l3Answered', 'l3Completed',
+          'l4Score', 'l4Correct', 'l4Incorrect', 'l4Answered', 'l4Completed',
+          'updatedAt'
+        ]) &&
+        (existing().ownerUid == request.auth.uid || isTeacherAdmin());
+
+      allow delete: if isTeacherAdmin() && isValidId(submissionId);
+
+      // Student Question Activity Subcollection (Master Gate checks parent submission)
+      match /activities/{activityId} {
+        allow get: if isVerifiedUser() && isValidId(submissionId) && isValidId(activityId) &&
+          (
+            get(/databases/$(database)/documents/submissions/$(submissionId)).data.ownerUid == request.auth.uid ||
+            isTeacherAdmin()
+          );
+
+        allow list: if isVerifiedUser() && isValidId(submissionId) &&
+          (
+            get(/databases/$(database)/documents/submissions/$(submissionId)).data.ownerUid == request.auth.uid ||
+            isTeacherAdmin()
+          );
+
+        allow create: if isVerifiedUser() && isValidId(submissionId) && isValidId(activityId) &&
+          isValidActivity(incoming()) &&
+          incoming().questionId == activityId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/submissions/$(submissionId)) &&
+          incoming().ownerUid == get(/databases/$(database)/documents/submissions/$(submissionId)).data.ownerUid &&
+          (
+            (
+              get(/databases/$(database)/documents/submissions/$(submissionId)).data.ownerUid == request.auth.uid &&
+              incoming().ownerUid == request.auth.uid
+            ) ||
+            isTeacherAdmin()
+          );
+
+        allow update: if isVerifiedUser() && isValidId(submissionId) && isValidId(activityId) &&
+          isValidActivity(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().questionId == existing().questionId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'level', 'prompt', 'studentAnswer', 'correctAnswer',
+            'isCorrect', 'usedHint', 'pointsEarned', 'explanation', 'updatedAt'
+          ]) &&
+          (
+            get(/databases/$(database)/documents/submissions/$(submissionId)).data.ownerUid == request.auth.uid ||
+            isTeacherAdmin()
+          );
+
+        allow delete: if isTeacherAdmin() && isValidId(submissionId) && isValidId(activityId);
+      }
+    }
+  }
+}

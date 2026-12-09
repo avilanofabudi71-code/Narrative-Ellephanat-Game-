@@ -9,6 +9,14 @@ import { StudyGuideModal } from './components/StudyGuideModal';
 import { TeacherCollectorScreen } from './components/TeacherCollectorScreen';
 import { TitleScreen } from './components/TitleScreen';
 import { LEVEL_CONFIGS, QUESTION_BANK } from './data/questions';
+import {
+  fetchOwnCloudProgress,
+  mergeLocalAndCloudProgress,
+  syncActivityToFirestore,
+  syncProgressAndRecordToCloud,
+  syncSubmissionToFirestore,
+  useFirebaseAuth,
+} from './services/firestoreSync';
 import { ElephantWorldScene } from './three/ElephantWorldScene';
 import { AnswerRecord, GameProgress, LevelId, StudentProfile } from './types/game';
 import { soundEngine } from './utils/audio';
@@ -29,6 +37,15 @@ export default function App() {
   const [collectorReturnView, setCollectorReturnView] = useState<Exclude<ScreenView, 'collector'>>('title');
   const [activeLevel, setActiveLevel] = useState<LevelId>(() => progress.lastPlayedLevel || 1);
 
+  // Firebase Auth & Cloud Sync
+  const authState = useFirebaseAuth();
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const syncedUidRef = useRef<string | null>(null);
+  const pendingCloudSyncRef = useRef<{
+    summaryOnly?: boolean;
+    record?: AnswerRecord;
+  } | null>(null);
+
   // Modals & 3D state
   const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [showObjectives, setShowObjectives] = useState(false);
@@ -48,15 +65,100 @@ export default function App() {
   // Three.js container & instance refs
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<ElephantWorldScene | null>(null);
+  const progressRef = useRef<GameProgress>(progress);
+  progressRef.current = progress;
 
-  // Persist progress changes & automatically sync to Teacher Roster
+  // Persist progress changes locally & flush queued Firebase Cloud updates
   useEffect(() => {
     saveProgress(progress);
     const sub = buildStudentSubmission(progress);
     if (sub) {
       upsertStudentToRoster(sub);
     }
-  }, [progress]);
+
+    const pending = pendingCloudSyncRef.current;
+    const uid = authState.user?.uid;
+    if (pending && authState.authReady && uid && authState.user?.emailVerified) {
+      pendingCloudSyncRef.current = null;
+      setCloudSyncing(true);
+      void syncProgressAndRecordToCloud(uid, progress, pending.record).finally(() => {
+        setCloudSyncing(false);
+      });
+    }
+  }, [progress, authState.authReady, authState.user?.uid, authState.user?.emailVerified]);
+
+  // Initial Firebase Cloud restore/merge when a student signs in with Google
+  useEffect(() => {
+    const user = authState.user;
+    if (!authState.authReady || !user || !user.emailVerified) {
+      syncedUidRef.current = null;
+      return;
+    }
+    if (syncedUidRef.current === user.uid) return;
+    syncedUidRef.current = user.uid;
+
+    // Do not auto-create a blank student submission for the teacher account on login
+    if (authState.isTeacher) return;
+
+    let cancelled = false;
+    setCloudSyncing(true);
+
+    fetchOwnCloudProgress(user.uid)
+      .then(async (cloud) => {
+        if (cancelled) return;
+        const currentLocal = progressRef.current;
+        if (cloud) {
+          const merged = mergeLocalAndCloudProgress(currentLocal, cloud);
+          setProgress(merged);
+          const mergedSub = buildStudentSubmission(merged);
+          if (mergedSub) {
+            await syncSubmissionToFirestore(user.uid, user.uid, mergedSub);
+            // Push any local-only answered records that weren't in cloud yet
+            const cloudIds = new Set<string>();
+            ([1, 2, 3, 4] as LevelId[]).forEach((lvlId) => {
+              Object.keys(cloud.levels[lvlId].records).forEach((qid) => cloudIds.add(qid));
+            });
+            for (const act of mergedSub.activities) {
+              if (!cloudIds.has(act.questionId)) {
+                await syncActivityToFirestore(user.uid, user.uid, act);
+              }
+            }
+          }
+        } else if (currentLocal.profile) {
+          const localSub = buildStudentSubmission(currentLocal);
+          if (localSub) {
+            await syncSubmissionToFirestore(user.uid, user.uid, localSub);
+            for (const act of localSub.activities) {
+              await syncActivityToFirestore(user.uid, user.uid, act);
+            }
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCloudSyncing(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authState.authReady, authState.user?.uid, authState.user?.emailVerified, authState.isTeacher]);
+
+  const handleManualSyncToCloud = useCallback(async (): Promise<boolean> => {
+    const user = authState.user;
+    if (!user || !user.emailVerified) return false;
+    const sub = buildStudentSubmission(progressRef.current);
+    if (!sub) return false;
+    setCloudSyncing(true);
+    try {
+      await syncSubmissionToFirestore(user.uid, user.uid, sub);
+      for (const act of sub.activities) {
+        await syncActivityToFirestore(user.uid, user.uid, act);
+      }
+      return true;
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, [authState.user]);
 
   // Compute completed stations for current active level
   const completedStationsForActive = useMemo(() => {
@@ -93,7 +195,6 @@ export default function App() {
     setSceneLoading(true);
     setWebglError(null);
 
-    // Defer WebGL initialization by 1 animation frame so UI paints immediately on laptops
     const initTimer = window.requestAnimationFrame(() => {
       if (cancelled || !canvasMountRef.current) return;
       try {
@@ -134,6 +235,7 @@ export default function App() {
   }, [activeLevel, view]);
 
   const handleEnterMapWithProfile = (profile: StudentProfile) => {
+    pendingCloudSyncRef.current = { summaryOnly: true };
     setProgress((prev) => ({
       ...prev,
       profile,
@@ -142,6 +244,7 @@ export default function App() {
   };
 
   const handleQuickStart3D = (profile: StudentProfile, levelId: LevelId) => {
+    pendingCloudSyncRef.current = { summaryOnly: true };
     setProgress((prev) => ({
       ...prev,
       profile,
@@ -167,6 +270,8 @@ export default function App() {
     } else {
       sceneRef.current?.triggerCelebration('sad');
     }
+
+    pendingCloudSyncRef.current = { record };
 
     setProgress((prev) => {
       const lvl = prev.levels[record.level];
@@ -249,6 +354,7 @@ export default function App() {
     const profile = progress.profile;
     clearProgress();
     const fresh = createInitialProgress(profile);
+    pendingCloudSyncRef.current = profile ? { summaryOnly: true } : null;
     setProgress(fresh);
     setActiveLevel(1);
     setActiveStationIndex(null);
@@ -279,6 +385,8 @@ export default function App() {
       {view === 'title' && (
         <TitleScreen
           existingProgress={progress}
+          authState={authState}
+          cloudSyncing={cloudSyncing}
           onEnterMapWithProfile={handleEnterMapWithProfile}
           onQuickStart3D={handleQuickStart3D}
           onOpenHowToPlay={() => setShowHowToPlay(true)}
@@ -291,6 +399,8 @@ export default function App() {
       {view === 'map' && (
         <LevelSelect
           progress={progress}
+          authState={authState}
+          cloudSyncing={cloudSyncing}
           onSelectLevel={handleEnterLevel}
           onOpenStudyGuide={(lvl) => setStudyGuideLevel(lvl)}
           onOpenReport={() => setView('report')}
@@ -304,6 +414,8 @@ export default function App() {
       {view === 'report' && (
         <FinalReport
           progress={progress}
+          authState={authState}
+          onSyncToCloud={handleManualSyncToCloud}
           onReplayLevel={handleEnterLevel}
           onRestartAll={handleRestartAll}
           onBackToMap={() => setView('map')}
@@ -313,7 +425,10 @@ export default function App() {
       )}
 
       {view === 'collector' && (
-        <TeacherCollectorScreen onBack={() => setView(collectorReturnView)} />
+        <TeacherCollectorScreen
+          authState={authState}
+          onBack={() => setView(collectorReturnView)}
+        />
       )}
 
       {view === 'playing' && (

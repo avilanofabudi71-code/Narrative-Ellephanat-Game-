@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Cloud,
   Copy,
   Download,
+  LogIn,
   Printer,
   RotateCcw,
   Star,
@@ -13,12 +15,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import { LEVEL_CONFIGS } from '../data/questions';
+import { FirebaseAuthState } from '../services/firestoreSync';
 import { GameProgress, getMasteryBadge, LevelId } from '../types/game';
 import { soundEngine } from '../utils/audio';
 import { buildStudentSubmission, upsertStudentToRoster } from '../utils/storage';
 
 interface FinalReportProps {
   progress: GameProgress;
+  authState: FirebaseAuthState;
+  onSyncToCloud: () => Promise<boolean>;
   onReplayLevel: (levelId: LevelId) => void;
   onRestartAll: () => void;
   onBackToMap: () => void;
@@ -28,6 +33,8 @@ interface FinalReportProps {
 
 export const FinalReport: React.FC<FinalReportProps> = ({
   progress,
+  authState,
+  onSyncToCloud,
   onReplayLevel,
   onRestartAll,
   onBackToMap,
@@ -37,6 +44,7 @@ export const FinalReport: React.FC<FinalReportProps> = ({
   const [showReview, setShowReview] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [savedToRoster, setSavedToRoster] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
 
   const levelIds: LevelId[] = [1, 2, 3, 4];
   const totalScore = levelIds.reduce((sum, id) => sum + progress.levels[id].score, 0);
@@ -168,10 +176,54 @@ export const FinalReport: React.FC<FinalReportProps> = ({
                 Submit Result to Teacher · Kirim Hasil ke Guru
               </p>
               <p className="text-xs text-emerald-800 mt-0.5">
-                Save to this computer’s class roster, or download/copy your score file to send to your teacher.
+                {authState.user
+                  ? `Signed in as ${authState.user.email}. Sync directly to your teacher's Firebase gradebook or export a backup.`
+                  : 'Sign in with Google to send your score to your teacher’s Firebase gradebook, or export a result file below.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {authState.user ? (
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={async () => {
+                    setCloudBusy(true);
+                    try {
+                      const sub = buildStudentSubmission(progress);
+                      if (sub) upsertStudentToRoster(sub);
+                      const ok = await onSyncToCloud();
+                      if (ok) {
+                        setSavedToRoster(true);
+                        soundEngine.playCorrect();
+                      }
+                    } finally {
+                      setCloudBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <Cloud className="h-3.5 w-3.5" />
+                  {cloudBusy
+                    ? 'Syncing...'
+                    : savedToRoster
+                    ? 'Synced to Firebase Cloud'
+                    : 'Submit & Sync to Cloud'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={authState.signingIn || !authState.authReady}
+                  onClick={() => {
+                    soundEngine.playClick();
+                    void authState.signIn();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  {authState.signingIn ? 'Signing in...' : 'Sign in Google & Sync'}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -182,10 +234,10 @@ export const FinalReport: React.FC<FinalReportProps> = ({
                     soundEngine.playCorrect();
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-50 cursor-pointer"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {savedToRoster ? 'Saved to Class Roster' : 'Save to Class Roster'}
+                Save Locally
               </button>
 
               <button

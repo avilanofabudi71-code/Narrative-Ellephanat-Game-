@@ -1,0 +1,257 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized teacher or administrator record granting read and roster management access.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the teacher admin."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["teacher"],
+          "description": "Assigned role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "role", "createdAt"]
+    },
+    "StudentSubmission": {
+      "title": "StudentSubmission",
+      "description": "Student overall game progress, level scores, stars, and mastery achievement.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the student or teacher who owns this submission record."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Student full name."
+        },
+        "studentClass": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Student class and school label."
+        },
+        "totalScore": {
+          "type": "integer",
+          "description": "Cumulative score across all four levels (0 to 800)."
+        },
+        "maxScore": {
+          "type": "integer",
+          "description": "Maximum possible score (800)."
+        },
+        "percentage": {
+          "type": "integer",
+          "description": "Overall mastery percentage (0 to 100)."
+        },
+        "masteryLabel": {
+          "type": "string",
+          "enum": ["Excellent", "Very Good", "Good", "Developing", "Needs More Practice"],
+          "description": "Mastery tier label."
+        },
+        "totalCorrect": {
+          "type": "integer",
+          "description": "Total correct answers (0 to 80)."
+        },
+        "totalIncorrect": {
+          "type": "integer",
+          "description": "Total incorrect answers (0 to 80)."
+        },
+        "totalAnswered": {
+          "type": "integer",
+          "description": "Total questions answered (0 to 80)."
+        },
+        "starsEarned": {
+          "type": "integer",
+          "description": "Total level stars earned (0 to 4)."
+        },
+        "friendshipTrophy": {
+          "type": "boolean",
+          "description": "Whether the final Friendship Trophy is unlocked."
+        },
+        "l1Score": { "type": "integer", "description": "Level 1 score (0 to 200)." },
+        "l1Correct": { "type": "integer", "description": "Level 1 correct count (0 to 20)." },
+        "l1Incorrect": { "type": "integer", "description": "Level 1 incorrect count (0 to 20)." },
+        "l1Answered": { "type": "integer", "description": "Level 1 answered count (0 to 20)." },
+        "l1Completed": { "type": "boolean", "description": "Whether Level 1 is passed." },
+        "l2Score": { "type": "integer", "description": "Level 2 score (0 to 200)." },
+        "l2Correct": { "type": "integer", "description": "Level 2 correct count (0 to 20)." },
+        "l2Incorrect": { "type": "integer", "description": "Level 2 incorrect count (0 to 20)." },
+        "l2Answered": { "type": "integer", "description": "Level 2 answered count (0 to 20)." },
+        "l2Completed": { "type": "boolean", "description": "Whether Level 2 is passed." },
+        "l3Score": { "type": "integer", "description": "Level 3 score (0 to 200)." },
+        "l3Correct": { "type": "integer", "description": "Level 3 correct count (0 to 20)." },
+        "l3Incorrect": { "type": "integer", "description": "Level 3 incorrect count (0 to 20)." },
+        "l3Answered": { "type": "integer", "description": "Level 3 answered count (0 to 20)." },
+        "l3Completed": { "type": "boolean", "description": "Whether Level 3 is passed." },
+        "l4Score": { "type": "integer", "description": "Level 4 score (0 to 200)." },
+        "l4Correct": { "type": "integer", "description": "Level 4 correct count (0 to 20)." },
+        "l4Incorrect": { "type": "integer", "description": "Level 4 incorrect count (0 to 20)." },
+        "l4Answered": { "type": "integer", "description": "Level 4 answered count (0 to 20)." },
+        "l4Completed": { "type": "boolean", "description": "Whether Level 4 is passed." },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when submission was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when submission was last updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "name",
+        "studentClass",
+        "totalScore",
+        "maxScore",
+        "percentage",
+        "masteryLabel",
+        "totalCorrect",
+        "totalIncorrect",
+        "totalAnswered",
+        "starsEarned",
+        "friendshipTrophy",
+        "l1Score",
+        "l1Correct",
+        "l1Incorrect",
+        "l1Answered",
+        "l1Completed",
+        "l2Score",
+        "l2Correct",
+        "l2Incorrect",
+        "l2Answered",
+        "l2Completed",
+        "l3Score",
+        "l3Correct",
+        "l3Incorrect",
+        "l3Answered",
+        "l3Completed",
+        "l4Score",
+        "l4Correct",
+        "l4Incorrect",
+        "l4Answered",
+        "l4Completed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityEntry": {
+      "title": "ActivityEntry",
+      "description": "Individual question attempt record stored in a student's activities subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the submission owner."
+        },
+        "questionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Question identifier (e.g. L1-Q01)."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Level number (1 to 4)."
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Question text."
+        },
+        "studentAnswer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "description": "Answer submitted by the student."
+        },
+        "correctAnswer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "description": "Expected correct answer."
+        },
+        "isCorrect": {
+          "type": "boolean",
+          "description": "Whether the student answered correctly."
+        },
+        "usedHint": {
+          "type": "boolean",
+          "description": "Whether the student opened the hint."
+        },
+        "pointsEarned": {
+          "type": "integer",
+          "description": "Points earned for this question (0 or 10)."
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "description": "Formative explanation shown to student."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when attempt was recorded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when attempt was updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "questionId",
+        "level",
+        "prompt",
+        "studentAnswer",
+        "correctAnswer",
+        "isCorrect",
+        "usedHint",
+        "pointsEarned",
+        "explanation",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Teacher administrator allowlist."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/StudentSubmission" },
+      "description": "Student score summaries and level completion metrics."
+    },
+    "/submissions/{submissionId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityEntry" },
+      "description": "Per-question student answer and activity logs."
+    }
+  }
+}

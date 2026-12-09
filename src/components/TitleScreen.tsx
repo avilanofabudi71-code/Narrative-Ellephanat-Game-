@@ -1,19 +1,25 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
+  Cloud,
   Download,
   GraduationCap,
   HelpCircle,
+  LogIn,
+  LogOut,
   Map,
   Play,
   Sparkles,
   UserCheck,
 } from 'lucide-react';
+import { FirebaseAuthState } from '../services/firestoreSync';
 import { GameProgress, LevelId, StudentProfile } from '../types/game';
 import { soundEngine } from '../utils/audio';
 
 interface TitleScreenProps {
   existingProgress: GameProgress;
+  authState: FirebaseAuthState;
+  cloudSyncing: boolean;
   onEnterMapWithProfile: (profile: StudentProfile) => void;
   onQuickStart3D: (profile: StudentProfile, levelId: LevelId) => void;
   onOpenHowToPlay: () => void;
@@ -24,6 +30,8 @@ interface TitleScreenProps {
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   existingProgress,
+  authState,
+  cloudSyncing,
   onEnterMapWithProfile,
   onQuickStart3D,
   onOpenHowToPlay,
@@ -31,22 +39,35 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenTeacherGuide,
   onOpenCollector,
 }) => {
-  const [name, setName] = useState(existingProgress.profile?.name ?? '');
+  const [name, setName] = useState(
+    existingProgress.profile?.name ?? authState.user?.displayName ?? ''
+  );
   const [studentClass, setStudentClass] = useState(
     existingProgress.profile?.studentClass ?? 'VIII-A · SMP Negeri 4 Jember'
   );
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!name && existingProgress.profile?.name) {
+      setName(existingProgress.profile.name);
+    } else if (!name && authState.user?.displayName) {
+      setName(authState.user.displayName.slice(0, 80));
+    }
+    if (existingProgress.profile?.studentClass) {
+      setStudentClass(existingProgress.profile.studentClass);
+    }
+  }, [existingProgress.profile, authState.user?.displayName]);
+
   const hasSaved = Boolean(existingProgress.profile);
   const resumeLevel = existingProgress.lastPlayedLevel || 1;
 
   const buildProfile = (allowGuestFallback: boolean): StudentProfile | null => {
-    const trimmedName = name.trim();
-    const trimmedClass = studentClass.trim();
+    const trimmedName = name.trim().slice(0, 80);
+    const trimmedClass = studentClass.trim().slice(0, 80);
     if (!trimmedName) {
       if (allowGuestFallback) {
         return {
-          name: 'Student Explorer',
+          name: (authState.user?.displayName || 'Student Explorer').slice(0, 80),
           studentClass: trimmedClass || 'VIII-A · SMP Negeri 4 Jember',
           createdAt: new Date().toISOString(),
         };
@@ -134,13 +155,43 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={handleGuestPlay}
-            className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {hasSaved ? `Play Level ${resumeLevel}` : 'Quick Play 3D'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {authState.user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  void authState.signOut();
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                title={`Signed in as ${authState.user.email ?? 'Google User'}`}
+              >
+                <LogOut className="h-3.5 w-3.5 text-slate-500" />
+                Sign Out
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authState.signingIn || !authState.authReady}
+                onClick={() => {
+                  soundEngine.playClick();
+                  void authState.signIn();
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              >
+                <LogIn className="h-3.5 w-3.5 text-emerald-700" />
+                {authState.signingIn ? 'Signing in...' : 'Google Sign-In'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleGuestPlay}
+              className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {hasSaved ? `Play Level ${resumeLevel}` : 'Quick Play 3D'}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -251,19 +302,86 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               onSubmit={handleDirectPlay}
               className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
             >
-              <div className="flex items-center gap-3 pb-2 border-b border-slate-100">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                  <UserCheck className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="font-display text-lg font-bold text-slate-900">
-                    Start Your 3D Adventure
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Masukkan nama dan kelas, lalu langsung bermain
-                  </p>
+              <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                    <UserCheck className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900">
+                      Start Your 3D Adventure
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Masukkan nama dan kelas, lalu langsung bermain
+                    </p>
+                  </div>
                 </div>
               </div>
+
+              {/* Firebase Google Cloud Account Box */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Cloud
+                    className={`h-4 w-4 shrink-0 ${
+                      authState.user ? 'text-emerald-700' : 'text-slate-400'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    {authState.user ? (
+                      <>
+                        <p className="text-xs font-semibold text-slate-900 truncate">
+                          {authState.user.displayName || authState.user.email}
+                        </p>
+                        <p className="text-[11px] text-emerald-800 truncate">
+                          {cloudSyncing
+                            ? 'Syncing with Firebase...'
+                            : authState.isTeacher
+                            ? 'Teacher Cloud Access Active'
+                            : 'Cloud Save Active'}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-xs font-semibold text-slate-800">
+                          Cloud Sync (Optional)
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Sign in to save scores directly to teacher
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {authState.user ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      void authState.signOut();
+                    }}
+                    className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Sign Out
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={authState.signingIn || !authState.authReady}
+                    onClick={() => {
+                      soundEngine.playClick();
+                      void authState.signIn();
+                    }}
+                    className="shrink-0 rounded-lg bg-white border border-emerald-300 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    {authState.signingIn ? 'Opening...' : 'Sign in Google'}
+                  </button>
+                )}
+              </div>
+
+              {authState.authError && (
+                <p className="text-xs text-rose-600">{authState.authError}</p>
+              )}
 
               <div>
                 <label
@@ -275,6 +393,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <input
                   id="student-name"
                   type="text"
+                  maxLength={80}
                   value={name}
                   onChange={(e) => {
                     setName(e.target.value);
@@ -295,6 +414,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <input
                   id="student-class"
                   type="text"
+                  maxLength={80}
                   value={studentClass}
                   onChange={(e) => {
                     setStudentClass(e.target.value);
@@ -339,7 +459,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
               <div className="pt-2 border-t border-slate-100 flex items-center gap-2 text-xs text-slate-500">
                 <GraduationCap className="h-4 w-4 text-emerald-700 shrink-0" />
-                <span>80 questions · 4 3D worlds · Auto-saved in browser</span>
+                <span>
+                  {authState.user
+                    ? '80 questions · 4 3D worlds · Synced to Firebase & browser'
+                    : '80 questions · 4 3D worlds · Saved in browser'}
+                </span>
               </div>
             </form>
           </div>

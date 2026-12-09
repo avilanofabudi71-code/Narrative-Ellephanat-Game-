@@ -3,8 +3,11 @@ import {
   Award,
   BookOpen,
   CheckCircle2,
+  Cloud,
   FileBarChart2,
   Lock,
+  LogIn,
+  LogOut,
   Play,
   RotateCcw,
   Star,
@@ -13,11 +16,14 @@ import {
   Users,
 } from 'lucide-react';
 import { LEVEL_CONFIGS } from '../data/questions';
+import { FirebaseAuthState } from '../services/firestoreSync';
 import { GameProgress, LevelId } from '../types/game';
 import { soundEngine } from '../utils/audio';
 
 interface LevelSelectProps {
   progress: GameProgress;
+  authState: FirebaseAuthState;
+  cloudSyncing: boolean;
   onSelectLevel: (levelId: LevelId) => void;
   onOpenStudyGuide: (levelId: LevelId) => void;
   onOpenReport: () => void;
@@ -29,6 +35,8 @@ interface LevelSelectProps {
 
 export const LevelSelect: React.FC<LevelSelectProps> = ({
   progress,
+  authState,
+  cloudSyncing,
   onSelectLevel,
   onOpenStudyGuide,
   onOpenReport,
@@ -46,7 +54,7 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
     <div className="min-h-screen w-full overflow-y-auto bg-[#F6F8F5] text-[#17231C]">
       {/* Top Bar */}
       <header className="border-b border-slate-200 bg-white px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-6">
           <button
             type="button"
             onClick={() => {
@@ -71,6 +79,34 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {authState.user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  void authState.signOut();
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                title={authState.user.email ?? 'Signed in'}
+              >
+                <Cloud className="h-3.5 w-3.5 text-emerald-700" />
+                {cloudSyncing ? 'Syncing...' : 'Cloud Synced'}
+                <LogOut className="h-3.5 w-3.5 text-slate-500 ml-0.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authState.signingIn || !authState.authReady}
+                onClick={() => {
+                  soundEngine.playClick();
+                  void authState.signIn();
+                }}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+              >
+                <LogIn className="h-3.5 w-3.5 text-emerald-700" />
+                {authState.signingIn ? 'Signing in...' : 'Sync Cloud'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

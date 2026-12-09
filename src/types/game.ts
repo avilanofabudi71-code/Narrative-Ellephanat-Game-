@@ -130,6 +130,8 @@ export interface GameProgress {
 
 export interface StudentSubmission {
   id: string;
+  ownerUid?: string;
+  source?: 'local' | 'cloud';
   name: string;
   studentClass: string;
   updatedAt: string;
